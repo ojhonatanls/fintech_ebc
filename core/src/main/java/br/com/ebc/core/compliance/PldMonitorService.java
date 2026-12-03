@@ -1,0 +1,68 @@
+package br.com.ebc.core.compliance;
+
+import br.com.ebc.core.transacao.Transacao;
+import br.com.ebc.core.transacao.TransacaoRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class PldMonitorService {
+
+    @Autowired
+    private TransacaoRepository transacaoRepository;
+
+    @Autowired
+    private AlertaPldRepository alertaPldRepository;
+
+    // Thresholds hardcoded para detecção de fraude
+    private static final BigDecimal LIMITE_SUSPEITO = new BigDecimal("50000");
+    private static final int MAX_TRANSACOES_HORA = 10;
+
+    @Scheduled(fixedRate = 300000) // Roda a cada 5 minutos
+    @Transactional
+    public void monitorarTransacoes() {
+        System.out.println("[PLD] Iniciando monitoramento de transacoes...");
+        
+        // Busca transacoes recentes (ultimos 10 min simulados)
+        // Em um sistema real, isso usaria window functions ou stream processing
+        List<Transacao> recentes = transacaoRepository.findAll(); 
+        
+        for (Transacao t : recentes) {
+            // Regra 1: Valor alto
+            if (t.getValor().compareTo(LIMITE_SUSPEITO) > 0) {
+                criarAlerta(t.getContaOrigemId(), t.getId(), t.getValor(), "VALOR_ACIMA_DO_LIMITE");
+            }
+            
+            // Regra 2: Frequencia alta (simplificada: conta quantas vezes aparece)
+            long count = recentes.stream()
+                .filter(tr -> tr.getContaOrigemId().equals(t.getContaOrigemId()))
+                .count();
+                
+            if (count > MAX_TRANSACOES_HORA) {
+                 criarAlerta(t.getContaOrigemId(), t.getId(), t.getValor(), "ALTA_FREQUENCIA");
+            }
+        }
+        System.out.println("[PLD] Monitoramento finalizado.");
+    }
+
+    private void criarAlerta(Long clienteId, Long transacaoId, BigDecimal valor, String motivo) {
+        // Evita duplicidade simples
+        if (alertaPldRepository.findByTransacaoIdAndMotivo(transacaoId, motivo).isEmpty()) {
+            AlertaPld alerta = new AlertaPld();
+            alerta.setClienteId(clienteId);
+            alerta.setTransacaoId(transacaoId);
+            alerta.setValorEnvolvido(valor);
+            alerta.setMotivo(motivo);
+            alerta.setStatus("ABERTO");
+            alerta.setCriadoEm(LocalDateTime.now());
+            alertaPldRepository.save(alerta);
+            System.err.println("[ALERTA PLD] Gerado para cliente " + clienteId + ": " + motivo);
+        }
+    }
+}
