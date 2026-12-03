@@ -1,0 +1,16 @@
+version: "3.8"
+services:
+  postgres:
+    image: postgres:16
+    container_name: ebc-db
+    environment:
+      POSTGRES_USER: ebc
+      POSTGRES_PASSWORD: ebc123
+      POSTGRES_DB: ebc_core
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
