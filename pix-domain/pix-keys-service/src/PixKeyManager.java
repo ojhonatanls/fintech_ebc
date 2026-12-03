@@ -1,0 +1,26 @@
+package br.com.ebc.pix.keys;
+
+import java.util.UUID;
+
+public class PixKeyManager {
+    
+    public String registerKey(String keyType, String keyValue, Long accountId) {
+        validateKey(keyType, keyValue);
+        String ownerId = UUID.randomUUID().toString();
+        sendToBacenDict(keyValue, ownerId);
+        return ownerId;
+    }
+
+    private void validateKey(String type, String value) {
+        if ("CPF".equals(type) && value.length() != 11) {
+            throw new IllegalArgumentException("Chave CPF invalida");
+        }
+        if ("EMAIL".equals(type) && !value.contains("@")) {
+            throw new IllegalArgumentException("Chave Email invalida");
+        }
+    }
+
+    private void sendToBacenDict(String key, String owner) {
+        System.out.println("Enviando chave " + key + " para o DICT do Banco Central...");
+    }
+}
