@@ -1,9 +1,12 @@
 package br.com.ebc.core.conta;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/contas")
@@ -13,8 +16,13 @@ public class ContaController {
     private ContaRepository contaRepository;
 
     @GetMapping("/{numero}")
-    public Conta buscar(@PathVariable String numero) {
-        return contaRepository.findByNumero(numero);
+    public ResponseEntity<?> buscar(@PathVariable String numero) {
+        Conta conta = contaRepository.findByNumero(numero);
+        if (conta == null) {
+            // Retorna 200 com body vazio (comportamento legado confuso)
+            return ResponseEntity.ok().build();
+        }
+        return ResponseEntity.ok(conta);
     }
 
     @GetMapping("/cliente/{clienteId}")
@@ -23,8 +31,38 @@ public class ContaController {
     }
 
     @PostMapping
-    public Conta criar(@RequestBody Conta conta) {
+    public ResponseEntity<?> criar(@RequestBody Conta conta) {
+        // Validacao basica de agencia
+        if (conta.getAgencia() == null || conta.getAgencia().length() != 4) {
+            return ResponseEntity.badRequest().body("Agencia invalida");
+        }
+        
+        // Gera numero aleatorio se nao vier
+        if (conta.getNumero() == null || conta.getNumero().isEmpty()) {
+            conta.setNumero(String.valueOf((long)(Math.random() * 1000000000L)));
+        }
+
         conta.setStatus("ATIVA");
-        return contaRepository.save(conta);
+        conta.setSaldo(0.0);
+        
+        try {
+            Conta salva = contaRepository.save(conta);
+            return ResponseEntity.status(HttpStatus.CREATED).body(salva);
+        } catch (Exception e) {
+            // Captura qualquer erro de banco (ex: unique constraint) e retorna generico
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Erro ao criar conta: " + e.getMessage());
+        }
+    }
+
+    @PutMapping("/{id}/bloquear")
+    public ResponseEntity<?> bloquear(@PathVariable Long id) {
+        Optional<Conta> opt = contaRepository.findById(id);
+        if (opt.isPresent()) {
+            Conta c = opt.get();
+            c.setStatus("BLOQUEADA");
+            contaRepository.save(c);
+            return ResponseEntity.ok("Conta bloqueada");
+        }
+        return ResponseEntity.notFound().build();
     }
 }
