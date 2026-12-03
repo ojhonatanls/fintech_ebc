@@ -9,11 +9,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Serviço de Conciliação Bancária (CNAB 400/240).
+ * Processa arquivos de retorno de compensação de cheques, boletos e TEDs.
+ */
 @Service
 public class ConciliacaoService {
 
@@ -24,7 +27,7 @@ public class ConciliacaoService {
     private ArquivoRetornoRepository arquivoRetornoRepository;
 
     @Transactional
-    public void processarArquivo(String caminhoArquivo) {
+    public void processarArquivoRetorno(String caminhoArquivo) {
         ArquivoRetorno registro = new ArquivoRetorno();
         registro.setNomeArquivo(caminhoArquivo);
         registro.setStatus("PROCESSANDO");
@@ -32,45 +35,45 @@ public class ConciliacaoService {
         arquivoRetornoRepository.save(registro);
 
         List<String> erros = new ArrayList<>();
-        int linhas = 0;
+        int linhasProcessadas = 0;
 
         try (BufferedReader br = new BufferedReader(new FileReader(caminhoArquivo))) {
             String linha;
             while ((linha = br.readLine()) != null) {
-                linhas++;
+                linhasProcessadas++;
+                // Pula header e trailer do CNAB
+                if (linhasProcessadas == 1 || linha.startsWith("9")) continue;
+                
                 try {
-                    processarLinha(linha);
+                    processarLinhaDetalhe(linha);
                 } catch (Exception e) {
-                    erros.add("Erro na linha " + linhas + ": " + e.getMessage());
+                    erros.add("Erro na linha " + linhasProcessadas + ": " + e.getMessage());
                 }
             }
         } catch (IOException e) {
-            registro.setStatus("ERRO");
-            registro.setTotalErros(1);
+            registro.setStatus("ERRO_LEITURA");
             arquivoRetornoRepository.save(registro);
-            throw new RuntimeException("Falha ao ler arquivo", e);
+            throw new RuntimeException("Falha crítica ao ler arquivo de retorno", e);
         }
 
-        registro.setStatus("PROCESSADO");
-        registro.setTotalLinhas(linhas);
+        registro.setStatus("SUCESSO");
+        registro.setTotalLinhas(linhasProcessadas);
         registro.setTotalErros(erros.size());
         arquivoRetornoRepository.save(registro);
     }
 
-    private void processarLinha(String linha) {
+    private void processarLinhaDetalhe(String linha) {
         // Formato CNAB simplificado: Tipo(1) | NossoNumero(10) | Valor(10) | CodigoBarras(20)
         if (linha.length() < 41) return;
         
-        String tipo = linha.substring(0, 1);
-        String nossoNumero = linha.substring(1, 11).trim();
-        double valor = Double.parseDouble(linha.substring(11, 21).trim()) / 100.0;
-        String codigoBarras = linha.substring(21, 41).trim();
+        String tipoRegistro = linha.substring(7, 8); // Posição padrão CNAB
+        String nossoNumero = linha.substring(50, 60).trim();
+        double valor = Double.parseDouble(linha.substring(150, 165).trim()) / 100.0;
 
-        if ("1".equals(tipo)) { // Baixa/Pagamento
+        if ("1".equals(tipoRegistro)) { // Baixa/Pagamento Confirmado
             Transacao t = transacaoRepository.findByNossoNumero(nossoNumero);
             if (t != null) {
-                t.setStatus("COMPENSADO");
-                t.setCodigoBarras(codigoBarras);
+                t.setStatus("COMPENSADO_BACEN");
                 transacaoRepository.save(t);
             }
         }
