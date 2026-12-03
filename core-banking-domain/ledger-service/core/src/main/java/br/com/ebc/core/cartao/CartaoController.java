@@ -3,6 +3,7 @@ package br.com.ebc.core.cartao;
 import br.com.ebc.core.dto.CompraRequest;
 import br.com.ebc.core.transacao.Transacao;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -15,12 +16,39 @@ public class CartaoController {
     private CartaoService cartaoService;
 
     @GetMapping("/cliente/{clienteId}")
-    public List<Cartao> listar(@PathVariable Long clienteId) {
-        return cartaoService.listarPorCliente(clienteId);
+    public ResponseEntity<List<Cartao>> listar(@PathVariable Long clienteId) {
+        return ResponseEntity.ok(cartaoService.listarPorCliente(clienteId));
     }
 
     @PostMapping("/comprar")
-    public Transacao comprar(@RequestBody CompraRequest request) {
-        return cartaoService.realizarCompra(request);
+    public ResponseEntity<?> comprar(@RequestBody CompraRequest request) {
+        try {
+            Transacao t = cartaoService.realizarCompra(request);
+            return ResponseEntity.ok(t);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
+
+    @PostMapping("/solicitar")
+    public ResponseEntity<Cartao> solicitar(@RequestParam Long clienteId, @RequestParam Long contaId, @RequestParam String tipo) {
+        return ResponseEntity.ok(cartaoService.solicitarCartao(clienteId, contaId, tipo));
+    }
+
+    @PostMapping("/{id}/fechar-fatura")
+    public ResponseEntity<String> fecharFatura(@PathVariable Long id) {
+        cartaoService.fecharFatura(id);
+        return ResponseEntity.ok("Fatura fechada com sucesso");
+    }
+    
+    @PutMapping("/{id}/desbloquear")
+    public ResponseEntity<String> desbloquear(@PathVariable Long id) {
+        Cartao c = cartaoRepository.findById(id).orElseThrow();
+        c.setStatus("ATIVO");
+        cartaoRepository.save(c);
+        return ResponseEntity.ok("Cartao desbloqueado");
+    }
+
+    @Autowired
+    private CartaoRepository cartaoRepository;
 }
