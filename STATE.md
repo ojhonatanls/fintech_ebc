@@ -1,4 +1,4 @@
-# STATE (dia 7)
+# STATE (dia 8)
 
 Empresa: Evolution Bank Corp. (EBC)
 Repo: fintech_ebc
@@ -10,8 +10,11 @@ Endpoints:
   GET  /contas/{numero}
   GET  /contas/cliente/{id}
   POST /contas
+  PUT  /contas/{id}/bloquear
   GET  /clientes/{id}
+  GET  /clientes
   POST /clientes
+  PUT  /clientes/{id}
   GET  /extrato/{numero}
   POST /transferencias
   GET  /cartoes/cliente/{id}
@@ -20,10 +23,9 @@ Endpoints:
   GET  /emprestimos/cliente/{id}
   POST /investimentos/comprar
   GET  /investimentos/carteira/{clienteId}
-Funcionalidades Novas:
-  - Compra de ativos (CDB/Acoes simuladas)
-  - Atualizacao automatica de carteira via Scheduler (a cada 1 min)
-  - Integracao com BolsaService (cotacoes aleatorias)
-  - Divida tecnica: N+1 query no BatchScheduler
+Alteracoes Recentes:
+  - TransferenciaService: Blacklist hardcoded, limite de horario, logs verbosos
+  - ContaController: Endpoint de bloqueio, geracao automatica de numero de conta
+  - ClienteController: Listagem geral, update de dados, salvamento de senha em texto plano (seguranca critica)
 Testes: TransferenciaServiceTest (1 teste)
 Pendente: nada ainda
