@@ -1,0 +1,8 @@
+{
+  "dashboard": "EBC Real-Time Transactions",
+  "panels": [
+    { "title": "TPS (Transações por Segundo)", "type": "graph", "source": "kafka.ebc-transacoes" },
+    { "title": "Latência Média do Ledger", "type": "heatmap", "threshold": "50ms" },
+    { "title": "Taxa de Erro do SPI", "type": "gauge", "critical": "0.1%" }
+  ]
+}
