@@ -1,17 +1,17 @@
-# EBC Core
+# Evolution Bank Corp.
 
-Core bancario da Evolution Bank Corp. (EBC). Contas, transferencias, cartões (em breve).
+**O futuro da sua vida financeira.**
 
-## Como rodar
+No Evolution Bank, acreditamos que o dinheiro deve trabalhar para você, e não o contrário. Somos uma instituição financeira 100% digital, construída sobre tecnologia de ponta para oferecer segurança, transparência e liberdade em cada transação.
 
-1. Subir o banco: `cd infra && docker compose up -d`
-2. Rodar o core: `cd core && mvn spring-boot:run`
-3. Acessar http://localhost:8080
+### Nossos Serviços
 
-## Requisitos
-- Java 17
-- Maven 3.8+
-- Docker
+*   **Conta Digital Completa:** Transferências ilimitadas, PIX instantâneo e extrato em tempo real.
+*   **Cartões Inteligentes:** Controle total dos seus gastos com cartões virtuais e físicos com design exclusivo.
+*   **Investimentos Simplificados:** Faça seu dinheiro render mais que a poupança com nossas Caixinhas e opções de Renda Fixa.
+*   **Empréstimos Personalizados:** Crédito rápido, com taxas justas e aprovação baseada no seu perfil, não em burocracia.
+*   **Segurança de Nível Global:** Monitoramento 24h contra fraudes e proteção total dos seus dados.
 
-## Contato
-Duvidas falar com o Rafael (rafael.menezes@evolutionbank.com.br)
+**Evolution Bank Corp.** — Evoluindo a maneira como você vê o mundo financeiro.
+
+*Atendimento 24 horas | SAC 0800 561 3219*
