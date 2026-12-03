@@ -14,6 +14,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Serviço de Concessão de Empréstimos Pessoais.
+ * Implementa tabela Price, análise de score simulada e gestão de parcelas.
+ */
 @Service
 public class EmprestimoService {
 
@@ -38,37 +42,51 @@ public class EmprestimoService {
         emp.setStatus("ANALISE");
         emp.setDataSolicitacao(DateUtil.now());
         
-        // Simulacao de aprovacao automatica baseada em valor baixo
-        if (request.getValor().compareTo(new BigDecimal("5000")) <= 0) {
+        // Simulação de Score de Crédito Interno
+        double score = Math.random(); 
+        BigDecimal taxaJuros;
+
+        if (score > 0.8) {
+            taxaJuros = new BigDecimal("0.015"); // 1.5% a.m para bons pagadores
             emp.setStatus("APROVADO");
+        } else if (score > 0.5) {
+            taxaJuros = new BigDecimal("0.035"); // 3.5% a.m risco médio
+            emp.setStatus("APROVADO");
+        } else {
+            emp.setStatus("REJEITADO");
+            taxaJuros = BigDecimal.ZERO;
+        }
+
+        if ("APROVADO".equals(emp.getStatus())) {
             emp.setDataAprovacao(DateUtil.now());
             emp.setValorAprovado(request.getValor());
-            emp.setTaxaJuros(new BigDecimal("0.05")); // 5% ao mes
+            emp.setTaxaJuros(taxaJuros);
             
-            gerarParcelas(emp, request.getValor(), request.getParcelas());
+            gerarParcelasPrice(emp, request.getValor(), request.getParcelas(), taxaJuros);
             
             // Credita na conta
             conta.setSaldo(conta.getSaldo() + request.getValor().doubleValue());
             contaRepository.save(conta);
-        } else {
-            emp.setStatus("REJEITADO");
         }
         
         return emprestimoRepository.save(emp);
     }
 
-    private void gerarParcelas(Emprestimo emp, BigDecimal valor, int qtdParcelas) {
+    /**
+     * Gera parcelas usando o Sistema de Amortização Price (parcelas fixas).
+     * Fórmula: PMT = PV * [ i(1+i)^n ] / [ (1+i)^n - 1 ]
+     */
+    private void gerarParcelasPrice(Emprestimo emp, BigDecimal valor, int qtdParcelas, BigDecimal taxa) {
         List<Parcela> parcelas = new ArrayList<>();
-        BigDecimal taxa = emp.getTaxaJuros();
         
-        // Calculo de juros compostos manual (Price simplificado)
-        // PMT = PV * (i * (1+i)^n) / ((1+i)^n - 1)
+        // Cálculo em double para potência, depois converte para BigDecimal para precisão monetária
         double i = taxa.doubleValue();
         double pv = valor.doubleValue();
-        double pmt = pv * (i * Math.pow(1 + i, qtdParcelas)) / (Math.pow(1 + i, qtdParcelas) - 1);
+        double numerator = i * Math.pow(1 + i, qtdParcelas);
+        double denominator = Math.pow(1 + i, qtdParcelas) - 1;
+        double pmtDouble = pv * (numerator / denominator);
         
-        BigDecimal valorParcela = BigDecimal.valueOf(pmt).setScale(2, RoundingMode.HALF_UP);
-        
+        BigDecimal valorParcela = BigDecimal.valueOf(pmtDouble).setScale(2, RoundingMode.HALF_UP);
         LocalDate vencimento = LocalDate.now().plusMonths(1);
         
         for (int j = 1; j <= qtdParcelas; j++) {
