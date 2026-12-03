@@ -3,6 +3,8 @@ package br.com.ebc.core.interfaces.rest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/credit-score")
 public class CreditScoreController {
