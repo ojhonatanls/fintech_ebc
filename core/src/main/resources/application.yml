@@ -3,7 +3,7 @@ server:
 
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/ebc_core
+    url: jdbc:postgresql://localhost:5433/ebc_core
     username: ebc
     password: ebc123
   jpa:
