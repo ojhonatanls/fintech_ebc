@@ -6,4 +6,6 @@ import java.util.List;
 public interface TransacaoRepository extends JpaRepository<Transacao, Long> {
 
     List<Transacao> findByContaOrigemIdOrContaDestinoId(Long origem, Long destino);
+    
+    Transacao findByNossoNumero(String nossoNumero);
 }
