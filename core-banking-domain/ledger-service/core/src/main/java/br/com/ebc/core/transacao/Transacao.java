@@ -7,46 +7,42 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "transacao")
 public class Transacao {
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
     @Column(name = "conta_origem_id")
     private Long contaOrigemId;
-
     @Column(name = "conta_destino_id")
     private Long contaDestinoId;
-
     private BigDecimal valor;
     private String tipo;
     private String status;
     private String descricao;
-
+    @Column(name = "nosso_numero")
+    private String nossoNumero;
+    @Column(name = "codigo_barras")
+    private String codigoBarras;
     @Column(name = "criado_em")
     private LocalDateTime criadoEm;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
-
     public Long getContaOrigemId() { return contaOrigemId; }
     public void setContaOrigemId(Long contaOrigemId) { this.contaOrigemId = contaOrigemId; }
-
     public Long getContaDestinoId() { return contaDestinoId; }
     public void setContaDestinoId(Long contaDestinoId) { this.contaDestinoId = contaDestinoId; }
-
     public BigDecimal getValor() { return valor; }
     public void setValor(BigDecimal valor) { this.valor = valor; }
-
     public String getTipo() { return tipo; }
     public void setTipo(String tipo) { this.tipo = tipo; }
-
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
-
     public String getDescricao() { return descricao; }
     public void setDescricao(String descricao) { this.descricao = descricao; }
-
+    public String getNossoNumero() { return nossoNumero; }
+    public void setNossoNumero(String nossoNumero) { this.nossoNumero = nossoNumero; }
+    public String getCodigoBarras() { return codigoBarras; }
+    public void setCodigoBarras(String codigoBarras) { this.codigoBarras = codigoBarras; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
     public void setCriadoEm(LocalDateTime criadoEm) { this.criadoEm = criadoEm; }
 }
