@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Evolution Bank Corp. | Internet Banking</title>
+    <style>
+        :root {
+            --bg-dark: #0a192f;
+            --bg-card: #112240;
+            --text-primary: #e6f1ff;
+            --text-secondary: #8892b0;
+            --gold: #d4af37;
+            --gold-hover: #b5952f;
+            --danger: #ff5f5f;
+            --success: #64ffda;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+        
+        body { background-color: var(--bg-dark); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; }
+
+        #login-screen { display: flex; justify-content: center; align-items: center; height: 100%; }
+        .login-box { background: var(--bg-card); padding: 2rem; border-radius: 10px; width: 350px; border-top: 4px solid var(--gold); box-shadow: 0 10px 30px -10px rgba(2,12,27,0.7); }
+        .logo { text-align: center; color: var(--gold); font-size: 1.5rem; margin-bottom: 1.5rem; font-weight: bold; letter-spacing: 1px; }
+        
+        input { width: 100%; padding: 12px; margin-bottom: 1rem; background: #020c1b; border: 1px solid #233554; color: white; border-radius: 4px; }
+        button { width: 100%; padding: 12px; background: var(--gold); color: var(--bg-dark); border: none; border-radius: 4px; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: var(--gold-hover); }
+
+        #dashboard { display: none; padding: 20px; max-width: 1200px; margin: 0 auto; width: 100%; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; border-bottom: 1px solid #233554; padding-bottom: 1rem; }
+        
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+        .card { background: var(--bg-card); padding: 1.5rem; border-radius: 8px; border-left: 3px solid var(--gold); }
+        .card h3 { color: var(--gold); margin-bottom: 10px; font-size: 0.9rem; text-transform: uppercase; }
+        .balance { font-size: 2rem; font-weight: bold; }
+        
+        .action-btn { background: transparent; border: 1px solid var(--gold); color: var(--gold); padding: 8px 16px; margin-right: 10px; border-radius: 20px; font-size: 0.8rem; }
+        .action-btn:hover { background: rgba(212, 175, 55, 0.1); }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { text-align: left; padding: 12px; border-bottom: 1px solid #233554; font-size: 0.9rem; }
+        th { color: var(--text-secondary); }
+        .amount.positive { color: var(--success); }
+        .amount.negative { color: var(--danger); }
+
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); justify-content: center; align-items: center; } 
+        .modal-content { background: var(--bg-card); padding: 2rem; border-radius: 8px; width: 400px; border: 1px solid var(--gold); }
+        .close { float: right; cursor: pointer; color: var(--text-secondary); }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <div class="login-box">
+            <div class="logo">EBC BANK</div>
+            <input type="email" id="email" placeholder="E-mail" value="admin@ebc.com">
+            <input type="password" id="senha" placeholder="Senha" value="123456">
+            <button onclick="login()">ACESSAR CONTA</button>
+        </div>
+    </div>
+
+    <div id="dashboard">
+        <header>
+            <div class="logo">EBC BANK</div>
+            <div>
+                <span id="user-name" style="margin-right: 15px; color: var(--gold);">Cliente</span>
+                <button onclick="logout()" style="width: auto; padding: 5px 15px; font-size: 0.8rem;">SAIR</button>
+            </div>
+        </header>
+
+        <div class="grid">
+            <div class="card">
+                <h3>Conta Corrente</h3>
+                <div class="balance" id="saldo-display">R$ 0,00</div>
+                <div style="margin-top: 15px;">
+                    <button class="action-btn" onclick="openModal('transfer')">Transferir</button>
+                </div>
+            </div>
+
+            <div class="card" style="grid-column: span 2;">
+                <h3>Extrato Recente</h3>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Data</th>
+                            <th>Descrição</th>
+                            <th>Tipo</th>
+                            <th>Valor</th>
+                        </tr>
+                    </thead>
+                    <tbody id="extrato-body"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div id="modal-transfer" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('transfer')">&times;</span>
+            <h3 style="color: var(--gold); margin-bottom: 1rem;">Nova Transferência</h3>
+            <input type="text" id="destino" placeholder="Conta Destino">
+            <input type="number" id="valor-transf" placeholder="Valor (R$)">
+            <button onclick="realizarTransferencia()">ENVIAR AGORA</button>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8080';
+        let token = localStorage.getItem('ebc_token');
+
+        if (token) showDashboard();
+
+        async function login() {
+            const email = document.getElementById('email').value;
+            const senha = document.getElementById('senha').value;
+            try {
+                const res = await fetch(`${API_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, senha })
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    token = data.token;
+                    localStorage.setItem('ebc_token', token);
+                    showDashboard();
+                } else { alert('Credenciais inválidas'); }
+            } catch (e) { alert('Erro de conexão'); }
+        }
+
+        function showDashboard() {
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('dashboard').style.display = 'block';
+            document.getElementById('saldo-display').innerText = "R$ 1.250,00"; 
+        }
+
+        function openModal(id) { document.getElementById(`modal-${id}`).style.display = 'flex'; }
+        function closeModal(id) { document.getElementById(`modal-${id}`).style.display = 'none'; }
+        function logout() { localStorage.removeItem('ebc_token'); location.reload(); }
+    </script>
+</body>
+</html>
