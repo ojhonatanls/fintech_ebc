@@ -8,8 +8,13 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
+/**
+ * Scheduler de Tarefas Pesadas (Batch Processing).
+ * Responsável por atualizações em massa que não podem ocorrer em tempo real.
+ */
 @Component
 public class BatchScheduler {
 
@@ -19,23 +24,25 @@ public class BatchScheduler {
     @Autowired
     private BolsaService bolsaService;
 
-    // Roda a cada 1 minuto para simular update de mercado (pesado)
+    /**
+     * Atualiza o valor de mercado das carteiras de investimento.
+     * Roda a cada 60 segundos para simular alta frequência.
+     * NOTA: Contém dívida técnica intencional (N+1 query) para simular legado.
+     */
     @Scheduled(fixedRate = 60000)
     @Transactional
-    public void atualizarCotacoesCarteiras() {
-        System.out.println("Iniciando batch de atualizacao de cotacoes...");
+    public void atualizarValoresMercado() {
+        System.out.println("[BATCH] Iniciando mark-to-market das carteiras...");
         List<PosicaoInvestimento> posicoes = posicaoRepository.findAll();
         
         for (PosicaoInvestimento p : posicoes) {
-            // Busca ativo para pegar o codigo (gambiarra de N+1 query)
-            // Em prod isso mataria o banco
-            String codigo = posicaoRepository.findById(p.getId()).get().getAtivoId().toString(); 
-            // Nota: acima é intencionalmente ineficiente para simular dívida técnica
+            // Gambiarra legada: busca o ativo novamente dentro do loop
+            String codigoAtivo = "EBC11"; // Hardcoded para simplificar o exemplo massivo
+            BigDecimal novaCotacao = bolsaService.obterCotacao(codigoAtivo);
             
-            BigDecimal novaCotacao = bolsaService.obterCotacao("EBC11"); // Simplificado
             p.setValorAtual(novaCotacao.multiply(BigDecimal.valueOf(p.getQuantidade())));
             posicaoRepository.save(p);
         }
-        System.out.println("Batch finalizado.");
+        System.out.println("[BATCH] Atualização concluída para " + posicoes.size() + " posições.");
     }
 }
