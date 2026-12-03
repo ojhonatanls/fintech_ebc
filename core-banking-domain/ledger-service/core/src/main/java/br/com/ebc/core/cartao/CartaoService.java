@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Random;
 
 @Service
 public class CartaoService {
@@ -37,55 +38,73 @@ public class CartaoService {
     public Transacao realizarCompra(CompraRequest request) {
         Cartao cartao = cartaoRepository.findByNumero(request.getNumeroCartao());
         
-        if (cartao == null) {
-            throw new RuntimeException("Cartao nao encontrado");
-        }
+        if (cartao == null) throw new RuntimeException("Cartao nao encontrado");
+        if (!cartao.getStatus().equals("ATIVO")) throw new RuntimeException("Cartao bloqueado");
+        if (!cartao.getCvv().equals(request.getCvv())) throw new RuntimeException("CVV invalido");
 
-        if (!cartao.getStatus().equals("ATIVO")) {
-            throw new RuntimeException("Cartao bloqueado ou inativo");
-        }
-
-        if (!cartao.getCvv().equals(request.getCvv())) {
-            throw new RuntimeException("CVV invalido");
-        }
-
-        // Verifica limite
         if (cartao.getTipo().equals("CREDITO")) {
-            BigDecimal disponivel = cartao.getLimite().subtract(cartao.getSaldoDevedor());
-            if (disponivel.compareTo(request.getValor()) < 0) {
-                throw new RuntimeException("Limite insuficiente");
+            BigDecimal limiteDisponivel = cartao.getLimite().subtract(cartao.getSaldoDevedor());
+            if (limiteDisponivel.compareTo(request.getValor()) < 0) {
+                throw new RuntimeException("Limite insuficiente. Disponivel: " + limiteDisponivel);
             }
-            
-            // Atualiza dívida do cartão
             cartao.setSaldoDevedor(cartao.getSaldoDevedor().add(request.getValor()));
-            cartaoRepository.save(cartao);
         } else {
-            // Débito: saca da conta
             Conta conta = contaRepository.findById(cartao.getContaId()).orElseThrow();
             if (conta.getSaldo() < request.getValor().doubleValue()) {
-                throw new RuntimeException("Saldo insuficiente na conta");
+                throw new RuntimeException("Saldo insuficiente na conta corrente");
             }
             conta.setSaldo(conta.getSaldo() - request.getValor().doubleValue());
             contaRepository.save(conta);
         }
 
-        // Chama gateway externo
         boolean autorizado = gateway.autorizarCompra(request.getNumeroCartao(), request.getCvv(), request.getValor());
+        if (!autorizado) throw new RuntimeException("Transacao recusada pela adquirente");
 
-        if (!autorizado) {
-            throw new RuntimeException("Transacao recusada pela adquirente");
-        }
-
-        // Registra transação
         Transacao t = new Transacao();
-        t.setContaOrigemId(cartao.getContaId()); // Simplificação: origem é a conta do cartão
-        t.setContaDestinoId(null); // Compra externa não tem conta destino interna
+        t.setContaOrigemId(cartao.getContaId());
         t.setValor(request.getValor());
-        t.setTipo("COMPRA_CARTAO");
+        t.setTipo("COMPRA_CARTAO_" + cartao.getTipo());
         t.setStatus("CONCLUIDA");
         t.setDescricao(request.getDescricao());
         t.setCriadoEm(LocalDateTime.now());
+        t.setNossoNumero(String.valueOf(System.currentTimeMillis()));
 
+        cartaoRepository.save(cartao);
         return transacaoRepository.save(t);
+    }
+
+    @Transactional
+    public void fecharFatura(Long cartaoId) {
+        Cartao cartao = cartaoRepository.findById(cartaoId).orElseThrow();
+        if (cartao.getSaldoDevedor().compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal juros = cartao.getSaldoDevedor().multiply(new BigDecimal("0.05"));
+            cartao.setSaldoDevedor(cartao.getSaldoDevedor().add(juros));
+        }
+        cartao.setSaldoDevedor(BigDecimal.ZERO);
+        cartaoRepository.save(cartao);
+    }
+
+    @Transactional
+    public Cartao solicitarCartao(Long clienteId, Long contaId, String tipo) {
+        Cartao c = new Cartao();
+        c.setClienteId(clienteId);
+        c.setContaId(contaId);
+        c.setNumero(generateCardNumber());
+        c.setCvv(String.valueOf(new Random().nextInt(900) + 100));
+        c.setValidade("12/30");
+        c.setTitular("CLIENTE EBC");
+        c.setLimite(tipo.equals("GOLD") ? new BigDecimal("10000") : new BigDecimal("5000"));
+        c.setSaldoDevedor(BigDecimal.ZERO);
+        c.setStatus("BLOQUEADO");
+        c.setTipo(tipo);
+        c.setCriadoEm(LocalDateTime.now());
+        return cartaoRepository.save(c);
+    }
+
+    private String generateCardNumber() {
+        StringBuilder sb = new StringBuilder("4000");
+        Random r = new Random();
+        for(int i=0; i<12; i++) sb.append(r.nextInt(10));
+        return sb.toString();
     }
 }
