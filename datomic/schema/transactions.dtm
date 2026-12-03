@@ -1,0 +1,4 @@
+{:db/ident :transaction/id
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/identity}
