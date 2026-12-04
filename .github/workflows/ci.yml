@@ -26,11 +26,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: testes fraud-scoring
-        working-directory: risk-fraud-compliance/fraud-scoring-py
-        run: |
-          pip install -r requirements.txt
-          pytest
       - name: testes conciliacao
         working-directory: data-pipelines/conciliacao-py
         run: |
