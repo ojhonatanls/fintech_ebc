@@ -9,7 +9,6 @@ struct EbcAPI {
             ?? "http://localhost:8088"
         baseURL = configuredURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.allowsLocalNetworking = true
         session = URLSession(configuration: configuration)
     }
 
