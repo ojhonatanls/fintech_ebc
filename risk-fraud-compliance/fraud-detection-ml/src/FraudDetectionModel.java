@@ -6,12 +6,14 @@ import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import org.springframework.stereotype.Service;
 
 /**
  * Modelo Avançado de Detecção de Fraude (v4.2.1)
  * Utiliza heurísticas ponderadas e análise comportamental para classificar transações em tempo real.
  * Integrado com o sistema de PLD (Prevenção à Lavagem de Dinheiro).
  */
+@Service
 public class FraudDetectionModel {
 
     private static final double SCORE_CRITICAL = 0.85;
@@ -66,21 +68,4 @@ public class FraudDetectionModel {
         LocalTime now = LocalTime.now();
         return now.isAfter(LocalTime.of(1, 0)) && now.isBefore(LocalTime.of(5, 0));
     }
-}
-
-class FraudResult {
-    private double score;
-    private String reasons;
-
-    public FraudResult(double score, String reasons) {
-        this.score = score;
-        this.reasons = reasons;
-    }
-
-    public boolean isBlocked() {
-        return score >= 0.85;
-    }
-
-    public double getScore() { return score; }
-    public String getReasons() { return reasons; }
 }
