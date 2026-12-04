@@ -28,6 +28,10 @@ public class KycService {
         return true;
     }
 
+    public boolean validarDocumentos(String cpf, String documentoUrl) {
+        return documentoUrl != null && !documentoUrl.isBlank() && validarDocumento(cpf);
+    }
+
     public DocumentoCliente salvarDocumento(Long clienteId, String tipo, String numero) {
         DocumentoCliente doc = new DocumentoCliente();
         doc.setClienteId(clienteId);
