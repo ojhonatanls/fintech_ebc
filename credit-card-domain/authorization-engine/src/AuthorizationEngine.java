@@ -1,7 +1,9 @@
 package br.com.ebc.credit.auth;
 
 import java.math.BigDecimal;
+import org.springframework.stereotype.Service;
 
+@Service
 public class AuthorizationEngine {
     
     public boolean authorizeTransaction(String cardNumber, BigDecimal amount, String merchantCategory) {
