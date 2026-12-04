@@ -94,6 +94,9 @@
                                 <source>${project.basedir}/../../../risk-fraud-compliance/fraud-detection-ml/src</source>
                                 <source>${project.basedir}/../../../core-banking-domain/caixinhas-investments/src</source>
                                 <source>${project.basedir}/../../../core-banking-domain/boletos-ted-service/src</source>
+                                <source>${project.basedir}/../../../pix-domain/spi-connector/src</source>
+                                <source>${project.basedir}/../../../credit-card-domain/card-network-gateway/src</source>
+                                <source>${project.basedir}/../../../server-driven-ui/src</source>
                             </sources>
                         </configuration>
                     </execution>
