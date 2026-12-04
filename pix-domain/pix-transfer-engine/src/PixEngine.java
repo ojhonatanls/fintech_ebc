@@ -1,11 +1,15 @@
 package br.com.ebc.pix.engine;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+
+import br.com.ebc.pix.spi.SpiConnector;
 
 /**
  * Motor de Orquestração do PIX.
@@ -16,29 +20,43 @@ import org.springframework.stereotype.Service;
 public class PixEngine {
 
     private static final BigDecimal LIMITE_NOTURNO = new BigDecimal("1000.00");
+    private static final LocalTime INICIO_HORARIO_NOTURNO = LocalTime.of(20, 0);
     private static final LocalTime FIM_HORARIO_NOTURNO = LocalTime.of(6, 0);
     private static final ZoneId FUSO_PIX = ZoneId.of("America/Sao_Paulo");
 
     private final PixKeyLookup pixKeyLookup;
+    private final SpiConnector spiConnector;
+    private final Clock clock;
+
+    @Autowired
+    public PixEngine(PixKeyLookup pixKeyLookup, SpiConnector spiConnector) {
+        this(pixKeyLookup, spiConnector, Clock.system(FUSO_PIX));
+    }
 
     public PixEngine(PixKeyLookup pixKeyLookup) {
+        this(pixKeyLookup, new SpiConnector(), Clock.system(FUSO_PIX));
+    }
+
+    PixEngine(PixKeyLookup pixKeyLookup, SpiConnector spiConnector, Clock clock) {
         this.pixKeyLookup = pixKeyLookup;
+        this.spiConnector = spiConnector;
+        this.clock = clock;
     }
 
     public PixResponse processarPix(PixRequest request) {
         validateRequest(request);
-        
-        String endToEndId = UUID.randomUUID().toString();
-        
-        String ownerId = pixKeyLookup.buscarTitularDaChave(request.getChavePix());
-        
-        // 2. Verificação de Horário e Limites
+
         checkNightTimeLimits(request.getValor());
+        String endToEndId = UUID.randomUUID().toString();
+        String ownerId = pixKeyLookup.buscarTitularDaChave(request.getChavePix());
+        if (ownerId == null || ownerId.isBlank()) {
+            throw new IllegalStateException("Titular da chave PIX nao localizado");
+        }
 
-        // 3. Comunicação com SPI
-        String spiStatus = sendToSPI(endToEndId, request.getValor(), ownerId);
+        String spiStatus = spiConnector.initiatePixTransfer(
+                request.getValor(), endToEndId, ownerId);
 
-        return new PixResponse(endToEndId, spiStatus, LocalDateTime.now());
+        return new PixResponse(endToEndId, spiStatus, LocalDateTime.now(clock));
     }
 
     private void validateRequest(PixRequest request) {
@@ -51,22 +69,22 @@ public class PixEngine {
         if (request.getValor().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Valor do PIX deve ser positivo");
         }
+        if (request.getValor().stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("Valor do PIX deve ter no maximo duas casas decimais");
+        }
         if (request.getChavePix() == null || request.getChavePix().isBlank()) {
-            throw new IllegalArgumentException("Chave PIX é obrigatória");
+            throw new IllegalArgumentException("Chave PIX e obrigatoria");
         }
     }
 
     private void checkNightTimeLimits(BigDecimal valor) {
-        LocalTime horaAgora = LocalTime.now(FUSO_PIX);
-        if (horaAgora.isBefore(FIM_HORARIO_NOTURNO)) {
+        LocalTime horaAgora = LocalTime.now(clock.withZone(FUSO_PIX));
+        boolean horarioNoturno = !horaAgora.isBefore(INICIO_HORARIO_NOTURNO)
+                || horaAgora.isBefore(FIM_HORARIO_NOTURNO);
+        if (horarioNoturno) {
             if (valor.compareTo(LIMITE_NOTURNO) > 0) {
                 throw new SecurityException("Valor excede o limite noturno do PIX de R$ 1.000,00");
             }
         }
-    }
-
-    private String sendToSPI(String endToEndId, BigDecimal valor, String ownerId) {
-        // Lógica complexa de criptografia e envio ISO 20022
-        return "ACK_SPI_" + endToEndId.substring(0, 8);
     }
 }
