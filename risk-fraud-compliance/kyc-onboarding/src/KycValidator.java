@@ -4,11 +4,13 @@ import java.time.LocalDate;
 import java.time.Period;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import org.springframework.stereotype.Service;
 
 /**
  * Validador de Identidade (KYC - Know Your Customer)
  * Responsável por validar documentos brasileiros (CPF/CNH), biometria facial e restrições legais.
  */
+@Service
 public class KycValidator {
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -73,16 +75,4 @@ public class KycValidator {
         // Simula consulta a API externa do Bacen/COAF
         return "12345678900".equals(doc); 
     }
-}
-
-class KycResult {
-    private boolean approved;
-    private String statusMessage;
-
-    public KycResult(boolean approved, String statusMessage) {
-        this.approved = approved;
-        this.statusMessage = statusMessage;
-    }
-    public boolean isApproved() { return approved; }
-    public String getStatusMessage() { return statusMessage; }
 }
