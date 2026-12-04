@@ -1,7 +1,9 @@
 package br.com.ebc.pix.keys;
 
 import java.util.UUID;
+import org.springframework.stereotype.Service;
 
+@Service
 public class PixKeyManager {
     
     public String registerKey(String keyType, String keyValue, Long accountId) {
@@ -21,6 +23,10 @@ public class PixKeyManager {
     }
 
     private void sendToBacenDict(String key, String owner) {
-        System.out.println("Enviando chave " + key + " para o DICT do Banco Central...");
+        System.out.println("Enviando chave PIX para o DICT do Banco Central...");
+    }
+
+    public void removeKey(String keyType, String keyValue, Long accountId) {
+        System.out.println("Solicitando remocao de chave PIX do DICT para a conta " + accountId);
     }
 }

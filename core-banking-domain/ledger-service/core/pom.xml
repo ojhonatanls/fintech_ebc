@@ -85,6 +85,7 @@
                         </goals>
                         <configuration>
                             <sources>
+                                <source>${project.basedir}/../../../pix-domain/pix-keys-service/src</source>
                                 <source>${project.basedir}/../../../pix-domain/pix-transfer-engine/src</source>
                                 <source>${project.basedir}/../../../credit-card-domain/authorization-engine/src</source>
                                 <source>${project.basedir}/../../../credit-card-domain/limit-management/src</source>

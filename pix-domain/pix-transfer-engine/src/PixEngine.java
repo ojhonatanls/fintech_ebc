@@ -2,6 +2,8 @@ package br.com.ebc.pix.engine;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -14,16 +16,21 @@ import org.springframework.stereotype.Service;
 public class PixEngine {
 
     private static final BigDecimal LIMITE_NOTURNO = new BigDecimal("1000.00");
-    private static final LocalDateTime INICIO_HORARIO_NOTURNO = LocalDateTime.of(0, 0, 0, 0, 0);
-    private static final LocalDateTime FIM_HORARIO_NOTURNO = LocalDateTime.of(0, 0, 0, 6, 0);
+    private static final LocalTime FIM_HORARIO_NOTURNO = LocalTime.of(6, 0);
+    private static final ZoneId FUSO_PIX = ZoneId.of("America/Sao_Paulo");
+
+    private final PixKeyLookup pixKeyLookup;
+
+    public PixEngine(PixKeyLookup pixKeyLookup) {
+        this.pixKeyLookup = pixKeyLookup;
+    }
 
     public PixResponse processarPix(PixRequest request) {
         validateRequest(request);
         
         String endToEndId = UUID.randomUUID().toString();
         
-        // 1. Validação de Chave no DICT (Simulado)
-        String ownerId = validateKeyInDict(request.getChavePix());
+        String ownerId = pixKeyLookup.buscarTitularDaChave(request.getChavePix());
         
         // 2. Verificação de Horário e Limites
         checkNightTimeLimits(request.getValor());
@@ -35,23 +42,23 @@ public class PixEngine {
     }
 
     private void validateRequest(PixRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Dados do PIX sao obrigatorios");
+        }
+        if (request.getValor() == null) {
+            throw new IllegalArgumentException("Valor do PIX e obrigatorio");
+        }
         if (request.getValor().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Valor do PIX deve ser positivo");
         }
-        if (request.getChavePix() == null || request.getChavePix().isEmpty()) {
+        if (request.getChavePix() == null || request.getChavePix().isBlank()) {
             throw new IllegalArgumentException("Chave PIX é obrigatória");
         }
     }
 
-    private String validateKeyInDict(String chave) {
-        // Simula latência de rede com o Banco Central
-        try { Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        return "OWNER_" + chave.hashCode();
-    }
-
     private void checkNightTimeLimits(BigDecimal valor) {
-        LocalDateTime now = LocalDateTime.now();
-        if (now.isAfter(INICIO_HORARIO_NOTURNO) && now.isBefore(FIM_HORARIO_NOTURNO)) {
+        LocalTime horaAgora = LocalTime.now(FUSO_PIX);
+        if (horaAgora.isBefore(FIM_HORARIO_NOTURNO)) {
             if (valor.compareTo(LIMITE_NOTURNO) > 0) {
                 throw new SecurityException("Valor excede o limite noturno do PIX de R$ 1.000,00");
             }
