@@ -1,4 +1,4 @@
-# Contributing to Evolution Bank Corp.
+# Contribuindo com a Evolution Bank Corp.
 
 Obrigado pelo interesse em contribuir com a Evolution Bank Corp.
 
@@ -12,13 +12,13 @@ Nosso objetivo é manter uma base de código organizada, segura, consistente e s
 
 Toda contribuição deve respeitar os seguintes princípios:
 
-- **Separation of Concerns:** cada componente deve possuir responsabilidades bem definidas.
-- **Domain Isolation:** os domínios financeiros devem manter suas próprias regras de negócio.
-- **Security First:** segurança deve ser considerada desde a concepção de qualquer funcionalidade.
-- **Maintainability:** priorizar código legível, testável e de fácil manutenção.
-- **Scalability:** evitar decisões que limitem desnecessariamente a evolução dos componentes.
-- **Backward Compatibility:** alterações em contratos existentes devem considerar seus consumidores.
-- **Documentation:** mudanças relevantes devem ser acompanhadas de documentação técnica.
+* **Separação de responsabilidades:** cada componente deve possuir responsabilidades bem definidas.
+* **Isolamento de domínio:** os domínios financeiros devem manter suas próprias regras de negócio.
+* **Segurança em primeiro lugar:** segurança deve ser considerada desde a concepção de qualquer funcionalidade.
+* **Manutenibilidade:** priorizar código legível, testável e de fácil manutenção.
+* **Escalabilidade:** evitar decisões que limitem desnecessariamente a evolução dos componentes.
+* **Compatibilidade retroativa:** alterações em contratos existentes devem considerar seus consumidores.
+* **Documentação:** mudanças relevantes devem ser acompanhadas de documentação técnica.
 
 Contribuições devem priorizar qualidade e consistência, não apenas velocidade de implementação.
 
@@ -31,19 +31,19 @@ As ferramentas abaixo compõem o ambiente recomendado de desenvolvimento. Alguma
 ### 2.1 Ferramentas essenciais
 
 | Ferramenta | Finalidade | Documentação |
-|---|---|---|
-| Git | Controle de versão | https://git-scm.com |
-| GitHub | Colaboração e revisão de código | https://docs.github.com |
-| Visual Studio Code | Editor de código | https://code.visualstudio.com |
-| IntelliJ IDEA | Desenvolvimento Java | https://www.jetbrains.com/idea |
-| Docker | Ambientes isolados e serviços auxiliares | https://docs.docker.com |
+| --- | --- | --- |
+| Git | Controle de versão | [https://git-scm.com](https://git-scm.com) |
+| GitHub | Colaboração e revisão de código | [https://docs.github.com](https://docs.github.com) |
+| Visual Studio Code | Editor de código | [https://code.visualstudio.com](https://code.visualstudio.com) |
+| IntelliJ IDEA | Desenvolvimento Java | [https://www.jetbrains.com/idea](https://www.jetbrains.com/idea) |
+| Docker | Ambientes isolados e serviços auxiliares | [https://docs.docker.com](https://docs.docker.com) |
 
 ### 2.2 Backend Java
 
 O projeto possui configuração Maven na raiz e utiliza Java 17 com Spring Boot 3.2.5.
 
 | Ferramenta | Finalidade |
-|---|---|
+| --- | --- |
 | JDK 17 | Ambiente de execução Java |
 | Apache Maven | Gerenciamento de dependências e build |
 | Spring Boot | Desenvolvimento de aplicações backend |
@@ -52,19 +52,19 @@ O projeto possui configuração Maven na raiz e utiliza Java 17 com Spring Boot 
 
 Referências:
 
-- JDK: https://adoptium.net
-- Maven: https://maven.apache.org
-- Spring Boot: https://spring.io/projects/spring-boot
-- PostgreSQL: https://www.postgresql.org
-- Apache Kafka: https://kafka.apache.org
+* JDK: [https://adoptium.net](https://adoptium.net)
+* Maven: [https://maven.apache.org](https://maven.apache.org)
+* Spring Boot: [https://spring.io/projects/spring-boot](https://spring.io/projects/spring-boot)
+* PostgreSQL: [https://www.postgresql.org](https://www.postgresql.org)
+* Apache Kafka: [https://kafka.apache.org](https://kafka.apache.org)
 
 ### 2.3 Backend Python
 
 Para contribuições relacionadas aos componentes Python:
 
-- Python: https://www.python.org
-- FastAPI: https://fastapi.tiangolo.com
-- PIP: https://pip.pypa.io
+* Python: [https://www.python.org](https://www.python.org)
+* FastAPI: [https://fastapi.tiangolo.com](https://fastapi.tiangolo.com)
+* PIP: [https://pip.pypa.io](https://pip.pypa.io)
 
 A versão do Python e as dependências devem seguir as definições do respectivo módulo.
 
@@ -73,7 +73,7 @@ A versão do Python e as dependências devem seguir as definições do respectiv
 Conforme o domínio de contribuição:
 
 | Ferramenta | Aplicação |
-|---|---|
+| --- | --- |
 | Node.js | Ambiente JavaScript |
 | Android Studio | Desenvolvimento Android |
 | Xcode | Desenvolvimento iOS |
@@ -81,17 +81,17 @@ Conforme o domínio de contribuição:
 
 Referências:
 
-- Node.js: https://nodejs.org
-- Android Studio: https://developer.android.com/studio
-- Xcode: https://developer.apple.com/xcode
+* Node.js: [https://nodejs.org](https://nodejs.org)
+* Android Studio: [https://developer.android.com/studio](https://developer.android.com/studio)
+* Xcode: [https://developer.apple.com/xcode](https://developer.apple.com/xcode)
 
 ### 2.5 Infraestrutura
 
 Para contribuições relacionadas à infraestrutura e automação:
 
-- Docker: https://www.docker.com
-- Terraform: https://developer.hashicorp.com/terraform
-- AWS CLI: https://aws.amazon.com/cli
+* Docker: [https://www.docker.com](https://www.docker.com)
+* Terraform: [https://developer.hashicorp.com/terraform](https://developer.hashicorp.com/terraform)
+* AWS CLI: [https://aws.amazon.com/cli](https://aws.amazon.com/cli)
 
 As versões e configurações devem respeitar os arquivos de definição de cada ambiente.
 
@@ -103,24 +103,28 @@ Clone o repositório:
 
 ```bash
 git clone https://github.com/ojhonatanls/fintech_ebc.git
+
 ```
 
 Entre no diretório:
 
 ```bash
 cd fintech_ebc
+
 ```
 
 Adicione o repositório original como referência remota:
 
 ```bash
 git remote add upstream https://github.com/ojhonatanls/fintech_ebc.git
+
 ```
 
 Confira as referências configuradas:
 
 ```bash
 git remote -v
+
 ```
 
 ---
@@ -132,12 +136,12 @@ A Evolution Bank Corp. possui uma organização modular, separada por responsabi
 Os principais domínios e componentes incluem:
 
 | Domínio / Componente | Responsabilidade |
-|---|---|
+| --- | --- |
 | API Gateway | Ponto de entrada e integração de APIs |
 | Core Banking | Operações e regras centrais do sistema bancário |
 | PIX | Operações relacionadas a pagamentos PIX |
 | Credit Card | Domínio de cartões |
-| Risk, Fraud & Compliance | Risco, prevenção a fraudes e compliance |
+| Risk, Fraud & Compliance | Risco, prevenção a fraudes e conformidade |
 | BFF Mobile | Integração direcionada às aplicações móveis |
 | Web App | Experiência web |
 | App Android | Aplicação para Android |
@@ -157,24 +161,24 @@ Integrações devem ocorrer por meio de contratos bem definidos, APIs ou mecanis
 
 A comunicação entre componentes deve considerar:
 
-- Contratos de integração explícitos.
-- Validação de dados de entrada.
-- Tratamento consistente de erros.
-- Timeouts e estratégias de retry.
-- Versionamento de APIs.
-- Idempotência em operações financeiras.
-- Rastreabilidade das operações.
+* Contratos de integração explícitos.
+* Validação de dados de entrada.
+* Tratamento consistente de erros.
+* Prazos de resposta e estratégias de novas tentativas.
+* Versionamento de APIs.
+* Idempotência em operações financeiras.
+* Rastreabilidade das operações.
 
 ### 4.3 Integridade financeira
 
 Alterações que envolvam operações financeiras devem considerar:
 
-- Consistência dos dados.
-- Atomicidade das operações.
-- Prevenção de duplicidade de transações.
-- Rastreabilidade e auditoria.
-- Tratamento de falhas e operações incompletas.
-- Conciliação financeira.
+* Consistência dos dados.
+* Atomicidade das operações.
+* Prevenção de duplicidade de transações.
+* Rastreabilidade e auditoria.
+* Tratamento de falhas e operações incompletas.
+* Conciliação financeira.
 
 Nenhuma alteração deve comprometer a integridade dos registros financeiros.
 
@@ -184,12 +188,12 @@ Nenhuma alteração deve comprometer a integridade dos registros financeiros.
 
 ### 5.1 Organização
 
-- Evite classes, funções ou componentes com múltiplas responsabilidades.
-- Priorize componentes pequenos e coesos.
-- Evite duplicação de regras de negócio.
-- Utilize abstrações quando houver benefício real de manutenção.
-- Não introduza dependências sem justificativa técnica.
-- Respeite os padrões já adotados pelo respectivo módulo.
+* Evite classes, funções ou componentes com múltiplas responsabilidades.
+* Priorize componentes pequenos e coesos.
+* Evite duplicação de regras de negócio.
+* Utilize abstrações quando houver benefício real de manutenção.
+* Não introduza dependências sem justificativa técnica.
+* Respeite os padrões já adotados pelo respectivo módulo.
 
 ### 5.2 Nomenclatura
 
@@ -202,17 +206,18 @@ CustomerAccount
 PaymentTransaction
 PixPaymentService
 AccountRepository
+
 ```
 
 Para APIs, prefira recursos e operações com nomenclatura clara e padronizada.
 
 ### 5.3 Tratamento de erros
 
-- Não ignore exceções.
-- Evite retornar erros genéricos sem contexto.
-- Não exponha informações internas em respostas públicas.
-- Utilize mecanismos apropriados de logging.
-- Preserve informações necessárias para diagnóstico.
+* Não ignore exceções.
+* Evite retornar erros genéricos sem contexto.
+* Não exponha informações internas em respostas públicas.
+* Utilize mecanismos apropriados de registro de logs.
+* Preserve informações necessárias para diagnóstico.
 
 ---
 
@@ -244,12 +249,12 @@ Toda funcionalidade nova deve possuir testes compatíveis com sua responsabilida
 ### 7.1 Tipos de testes
 
 | Tipo | Objetivo |
-|---|---|
-| Unit Tests | Validar regras e componentes isoladamente |
-| Integration Tests | Validar comunicação entre componentes |
-| API Tests | Validar contratos e respostas |
-| Security Tests | Validar controles de segurança |
-| Regression Tests | Evitar regressões em funcionalidades existentes |
+| --- | --- |
+| Testes unitários | Validar regras e componentes isoladamente |
+| Testes de integração | Validar comunicação entre componentes |
+| Testes de API | Validar contratos e respostas |
+| Testes de segurança | Validar controles de segurança |
+| Testes de regressão | Evitar regressões em funcionalidades existentes |
 
 ### 7.2 Backend Java
 
@@ -259,18 +264,21 @@ Executar os testes:
 
 ```bash
 mvn test
+
 ```
 
 Executar a validação completa:
 
 ```bash
 mvn clean verify
+
 ```
 
 Gerar o pacote:
 
 ```bash
 mvn clean package
+
 ```
 
 Outros módulos devem utilizar os comandos e mecanismos de teste definidos em seus respectivos projetos.
@@ -279,12 +287,12 @@ Outros módulos devem utilizar os comandos e mecanismos de teste definidos em se
 
 Antes de enviar uma contribuição:
 
-- Verifique se o código compila.
-- Execute os testes aplicáveis.
-- Corrija erros identificados.
-- Verifique se não existem credenciais expostas.
-- Avalie possíveis impactos em contratos existentes.
-- Atualize a documentação quando necessário.
+* Verifique se o código compila.
+* Execute os testes aplicáveis.
+* Corrija erros identificados.
+* Verifique se não existem credenciais expostas.
+* Avalie possíveis impactos em contratos existentes.
+* Atualize a documentação quando necessário.
 
 ---
 
@@ -303,7 +311,7 @@ Crie uma branch específica para sua contribuição.
 Convenção recomendada:
 
 | Prefixo | Finalidade |
-|---|---|
+| --- | --- |
 | `feature/` | Nova funcionalidade |
 | `fix/` | Correção de defeito |
 | `refactor/` | Refatoração |
@@ -316,6 +324,7 @@ Exemplo:
 
 ```bash
 git checkout -b feature/pix-payment-validation
+
 ```
 
 ### 8.3 Desenvolvimento
@@ -331,7 +340,8 @@ Utilize mensagens objetivas e descritivas.
 Formato recomendado:
 
 ```text
-<type>: <description>
+<tipo>: <descrição>
+
 ```
 
 Exemplos:
@@ -343,6 +353,7 @@ refactor: improve transaction processing
 test: add account service tests
 docs: update API documentation
 security: strengthen request validation
+
 ```
 
 ### 8.5 Pull Request
@@ -353,19 +364,20 @@ Após finalizar o desenvolvimento:
 git add .
 git commit -m "feat: add pix payment validation"
 git push origin feature/pix-payment-validation
+
 ```
 
 Abra um Pull Request direcionado à branch principal do repositório original.
 
 O Pull Request deve conter:
 
-- Descrição objetiva da alteração.
-- Motivação da implementação.
-- Domínio ou componente afetado.
-- Principais mudanças realizadas.
-- Testes executados.
-- Possíveis impactos em integrações.
-- Evidências adicionais, quando aplicável.
+* Descrição objetiva da alteração.
+* Motivação da implementação.
+* Domínio ou componente afetado.
+* Principais mudanças realizadas.
+* Testes executados.
+* Possíveis impactos em integrações.
+* Evidências adicionais, quando aplicável.
 
 ---
 
@@ -373,13 +385,13 @@ O Pull Request deve conter:
 
 As contribuições serão avaliadas considerando:
 
-- Aderência às responsabilidades do domínio.
-- Qualidade e legibilidade do código.
-- Segurança da implementação.
-- Integridade das operações financeiras.
-- Cobertura de testes.
-- Compatibilidade com os componentes existentes.
-- Impacto na manutenção e evolução do projeto.
+* Aderência às responsabilidades do domínio.
+* Qualidade e legibilidade do código.
+* Segurança da implementação.
+* Integridade das operações financeiras.
+* Cobertura de testes.
+* Compatibilidade com os componentes existentes.
+* Impacto na manutenção e evolução do projeto.
 
 A aprovação de um Pull Request não deve ser considerada automática após seu envio.
 
@@ -397,11 +409,11 @@ Os colaboradores devem consultar e atualizar os documentos aplicáveis em `docs/
 
 Mudanças arquiteturais significativas devem registrar:
 
-- Contexto e motivação.
-- Problema que precisa ser resolvido.
-- Alternativas consideradas.
-- Decisão adotada.
-- Consequências técnicas.
+* Contexto e motivação.
+* Problema que precisa ser resolvido.
+* Alternativas consideradas.
+* Decisão adotada.
+* Consequências técnicas.
 
 ---
 
@@ -411,12 +423,12 @@ Esperamos que todos os colaboradores mantenham uma postura profissional e respei
 
 São práticas esperadas:
 
-- Comunicação técnica clara.
-- Respeito às revisões de código.
-- Discussões fundamentadas em critérios técnicos.
-- Transparência sobre limitações e problemas encontrados.
-- Respeito à propriedade intelectual.
-- Responsabilidade com dados e informações sensíveis.
+* Comunicação técnica clara.
+* Respeito às revisões de código.
+* Discussões fundamentadas em critérios técnicos.
+* Transparência sobre limitações e problemas encontrados.
+* Respeito à propriedade intelectual.
+* Responsabilidade com dados e informações sensíveis.
 
 ---
 
@@ -438,5 +450,4 @@ A colaboração técnica é fundamental para construir uma base sólida e susten
 
 **Evolution Bank Corp.**
 
-*Confidence. Technology. Evolution.*
-
+*Confiança. Tecnologia. Evolução.*
