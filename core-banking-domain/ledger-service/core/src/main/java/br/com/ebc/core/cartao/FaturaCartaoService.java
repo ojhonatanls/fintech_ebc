@@ -1,0 +1,256 @@
+package br.com.ebc.core.cartao;
+
+import br.com.ebc.core.cliente.Cliente;
+import br.com.ebc.core.cliente.ClienteRepository;
+import br.com.ebc.core.common.exception.BusinessException;
+import br.com.ebc.core.conta.Conta;
+import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.transacao.Transacao;
+import br.com.ebc.core.transacao.TransacaoRepository;
+import br.com.ebc.credit.fatura.FaturaService;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class FaturaCartaoService {
+
+    private static final String TIPO_COMPRA_CREDITO = "COMPRA_CARTAO_CREDITO";
+    private static final String STATUS_TRANSACAO_CONCLUIDA = "CONCLUIDA";
+
+    private final FaturaCartaoRepository faturaRepository;
+    private final FaturaCartaoItemRepository itemRepository;
+    private final CartaoRepository cartaoRepository;
+    private final ClienteRepository clienteRepository;
+    private final ContaRepository contaRepository;
+    private final TransacaoRepository transacaoRepository;
+    private final FaturaService calculadoraFatura;
+
+    public FaturaCartaoService(
+            FaturaCartaoRepository faturaRepository,
+            FaturaCartaoItemRepository itemRepository,
+            CartaoRepository cartaoRepository,
+            ClienteRepository clienteRepository,
+            ContaRepository contaRepository,
+            TransacaoRepository transacaoRepository,
+            FaturaService calculadoraFatura) {
+        this.faturaRepository = faturaRepository;
+        this.itemRepository = itemRepository;
+        this.cartaoRepository = cartaoRepository;
+        this.clienteRepository = clienteRepository;
+        this.contaRepository = contaRepository;
+        this.transacaoRepository = transacaoRepository;
+        this.calculadoraFatura = calculadoraFatura;
+    }
+
+    @Transactional
+    public FaturaCartaoDetalhe fecharFatura(
+            String email, Long cartaoId, FaturaFechamentoRequest request) {
+        Cliente titular = localizarTitular(email);
+        Cartao cartao = cartaoRepository.findByIdAndClienteIdForUpdate(cartaoId, titular.getId())
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado para este titular"));
+        validarPeriodo(request);
+        if (!"CREDITO".equals(cartao.getTipo())) {
+            throw new BusinessException("Somente cartao de credito possui fatura");
+        }
+
+        return faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
+                        cartaoId, request.periodoInicio(), request.periodoFim())
+                .map(this::detalhar)
+                .orElseGet(() -> criarFatura(cartao, request));
+    }
+
+    @Transactional(readOnly = true)
+    public List<FaturaCartao> listarFaturas(String email, Long cartaoId) {
+        Cliente titular = localizarTitular(email);
+        cartaoRepository.findByIdAndClienteId(cartaoId, titular.getId())
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado para este titular"));
+        return faturaRepository.findByCartaoIdOrderByPeriodoFimDesc(cartaoId);
+    }
+
+    @Transactional(readOnly = true)
+    public FaturaCartaoDetalhe consultarFatura(String email, UUID faturaId) {
+        Cliente titular = localizarTitular(email);
+        FaturaCartao fatura = faturaRepository.findByFaturaId(faturaId)
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        cartaoRepository.findByIdAndClienteId(fatura.getCartaoId(), titular.getId())
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        return detalhar(fatura);
+    }
+
+    @Transactional
+    public PagamentoFaturaResponse pagarFatura(
+            String email, UUID faturaId, PagamentoFaturaRequest request) {
+        Cliente titular = localizarTitular(email);
+        FaturaCartao fatura = faturaRepository.findByFaturaIdForUpdate(faturaId)
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        Cartao cartao = cartaoRepository.findByIdAndClienteIdForUpdate(
+                        fatura.getCartaoId(), titular.getId())
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+
+        validarPagamento(request);
+        Transacao pagamentoExistente = transacaoRepository
+                .findByChaveIdempotencia(request.chaveIdempotencia())
+                .orElse(null);
+        if (pagamentoExistente != null) {
+            if (!faturaId.equals(pagamentoExistente.getFaturaId())
+                    || pagamentoExistente.getValor().compareTo(request.valor()) != 0) {
+                throw new BusinessException("Chave de idempotencia ja utilizada em outro pagamento");
+            }
+            return respostaPagamento(fatura, pagamentoExistente, true);
+        }
+
+        BigDecimal saldoDevedor = calculadoraFatura.calculateRemainingBalance(
+                fatura.getValorTotal(), fatura.getValorPago());
+        if (saldoDevedor.signum() == 0) {
+            throw new BusinessException("Fatura ja esta paga");
+        }
+        if (request.valor().compareTo(saldoDevedor) > 0) {
+            throw new BusinessException("Pagamento excede o saldo devedor da fatura");
+        }
+        if (cartao.getSaldoDevedor() == null || cartao.getSaldoDevedor().compareTo(request.valor()) < 0) {
+            throw new BusinessException("Saldo devedor do cartao inconsistente com a fatura");
+        }
+
+        Conta conta = contaRepository.findByIdForUpdate(cartao.getContaId())
+                .orElseThrow(() -> new BusinessException("Conta de pagamento nao encontrada"));
+        if (!titular.getId().equals(conta.getClienteId()) || !"ATIVA".equals(conta.getStatus())) {
+            throw new BusinessException("Conta de pagamento nao esta disponivel");
+        }
+        if (conta.getSaldo() < request.valor().doubleValue()) {
+            throw new BusinessException("Saldo insuficiente para pagar a fatura");
+        }
+
+        LocalDateTime processadoEm = LocalDateTime.now();
+        BigDecimal saldoConta = BigDecimal.valueOf(conta.getSaldo()).setScale(2, RoundingMode.HALF_UP);
+        conta.setSaldo(saldoConta.subtract(request.valor()).setScale(2, RoundingMode.HALF_UP).doubleValue());
+        cartao.setSaldoDevedor(cartao.getSaldoDevedor().subtract(request.valor()));
+        fatura.setValorPago(fatura.getValorPago().add(request.valor()));
+
+        BigDecimal saldoFatura = calculadoraFatura.calculateRemainingBalance(
+                fatura.getValorTotal(), fatura.getValorPago());
+        if (saldoFatura.signum() == 0) {
+            fatura.setStatus(FaturaCartao.STATUS_PAGA);
+            fatura.setPagaEm(processadoEm);
+        } else {
+            fatura.setStatus(FaturaCartao.STATUS_PARCIAL);
+        }
+
+        contaRepository.save(conta);
+        cartaoRepository.save(cartao);
+        faturaRepository.save(fatura);
+
+        Transacao transacao = new Transacao();
+        transacao.setContaOrigemId(conta.getId());
+        transacao.setCartaoId(cartao.getId());
+        transacao.setFaturaId(faturaId);
+        transacao.setChaveIdempotencia(request.chaveIdempotencia());
+        transacao.setValor(request.valor());
+        transacao.setTipo("PAGAMENTO_FATURA_CARTAO");
+        transacao.setStatus(STATUS_TRANSACAO_CONCLUIDA);
+        transacao.setDescricao("Pagamento da fatura do cartao final " + cartao.getNumero().substring(
+                Math.max(0, cartao.getNumero().length() - 4)));
+        transacao.setCriadoEm(processadoEm);
+        Transacao salva = transacaoRepository.save(transacao);
+
+        return respostaPagamento(fatura, salva, false);
+    }
+
+    private FaturaCartaoDetalhe criarFatura(Cartao cartao, FaturaFechamentoRequest request) {
+        LocalDateTime inicio = request.periodoInicio().atStartOfDay();
+        LocalDateTime fimExclusivo = request.periodoFim().plusDays(1).atStartOfDay();
+        List<Transacao> compras = transacaoRepository
+                .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
+                        cartao.getId(), TIPO_COMPRA_CREDITO, STATUS_TRANSACAO_CONCLUIDA, inicio, fimExclusivo);
+        BigDecimal total = compras.stream()
+                .map(Transacao::getValor)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        FaturaCartao fatura = new FaturaCartao();
+        fatura.setFaturaId(UUID.randomUUID());
+        fatura.setCartaoId(cartao.getId());
+        fatura.setPeriodoInicio(request.periodoInicio());
+        fatura.setPeriodoFim(request.periodoFim());
+        fatura.setDataVencimento(request.dataVencimento());
+        fatura.setValorTotal(total);
+        fatura.setValorPago(BigDecimal.ZERO.setScale(2));
+        fatura.setStatus(total.signum() == 0 ? FaturaCartao.STATUS_PAGA : FaturaCartao.STATUS_ABERTA);
+        fatura.setFechadaEm(LocalDateTime.now());
+        if (total.signum() == 0) {
+            fatura.setPagaEm(fatura.getFechadaEm());
+        }
+        FaturaCartao salva = faturaRepository.save(fatura);
+
+        List<FaturaCartaoItem> itens = new ArrayList<>();
+        for (Transacao compra : compras) {
+            FaturaCartaoItem item = new FaturaCartaoItem();
+            item.setFaturaId(salva.getId());
+            item.setTransacaoId(compra.getId());
+            item.setDescricao(compra.getDescricao() == null ? "Compra no cartao" : compra.getDescricao());
+            item.setValor(compra.getValor());
+            item.setCompraEm(compra.getCriadoEm());
+            itens.add(item);
+        }
+        if (!itens.isEmpty()) {
+            itemRepository.saveAll(itens);
+        }
+        return new FaturaCartaoDetalhe(salva, itens);
+    }
+
+    private FaturaCartaoDetalhe detalhar(FaturaCartao fatura) {
+        return new FaturaCartaoDetalhe(
+                fatura, itemRepository.findByFaturaIdOrderByCompraEmAsc(fatura.getId()));
+    }
+
+    private PagamentoFaturaResponse respostaPagamento(
+            FaturaCartao fatura, Transacao transacao, boolean jaProcessado) {
+        return new PagamentoFaturaResponse(
+                fatura.getFaturaId(),
+                transacao.getId(),
+                transacao.getValor(),
+                calculadoraFatura.calculateRemainingBalance(fatura.getValorTotal(), fatura.getValorPago()),
+                fatura.getStatus(),
+                transacao.getCriadoEm(),
+                jaProcessado);
+    }
+
+    private Cliente localizarTitular(String email) {
+        if (email == null || email.isBlank()) {
+            throw new BusinessException("Titular autenticado nao identificado");
+        }
+        List<Cliente> clientes = clienteRepository.findByEmailIgnoreCase(email.trim());
+        if (clientes.size() != 1) {
+            throw new BusinessException("Cadastro do titular nao encontrado");
+        }
+        return clientes.get(0);
+    }
+
+    private void validarPeriodo(FaturaFechamentoRequest request) {
+        if (request == null || request.periodoInicio() == null || request.periodoFim() == null
+                || request.dataVencimento() == null) {
+            throw new BusinessException("Periodo e vencimento da fatura sao obrigatorios");
+        }
+        long diasPeriodo = ChronoUnit.DAYS.between(request.periodoInicio(), request.periodoFim());
+        if (diasPeriodo < 0 || diasPeriodo > 30 || request.periodoFim().isAfter(LocalDate.now())
+                || !request.dataVencimento().isAfter(request.periodoFim())) {
+            throw new BusinessException("Periodo ou vencimento da fatura invalido");
+        }
+    }
+
+    private void validarPagamento(PagamentoFaturaRequest request) {
+        if (request == null || request.valor() == null || request.chaveIdempotencia() == null
+                || request.valor().signum() <= 0
+                || request.valor().stripTrailingZeros().scale() > 2) {
+            throw new BusinessException("Valor e chave de idempotencia sao obrigatorios");
+        }
+    }
+}

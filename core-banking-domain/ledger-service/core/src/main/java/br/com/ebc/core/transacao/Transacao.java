@@ -3,6 +3,7 @@ package br.com.ebc.core.transacao;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "transacao")
@@ -26,6 +27,12 @@ public class Transacao {
     private Long emprestimoId;
     @Column(name = "parcela_id")
     private Long parcelaId;
+    @Column(name = "cartao_id")
+    private Long cartaoId;
+    @Column(name = "fatura_id")
+    private UUID faturaId;
+    @Column(name = "chave_idempotencia")
+    private UUID chaveIdempotencia;
     @Column(name = "criado_em")
     private LocalDateTime criadoEm;
 
@@ -51,6 +58,12 @@ public class Transacao {
     public void setEmprestimoId(Long emprestimoId) { this.emprestimoId = emprestimoId; }
     public Long getParcelaId() { return parcelaId; }
     public void setParcelaId(Long parcelaId) { this.parcelaId = parcelaId; }
+    public Long getCartaoId() { return cartaoId; }
+    public void setCartaoId(Long cartaoId) { this.cartaoId = cartaoId; }
+    public UUID getFaturaId() { return faturaId; }
+    public void setFaturaId(UUID faturaId) { this.faturaId = faturaId; }
+    public UUID getChaveIdempotencia() { return chaveIdempotencia; }
+    public void setChaveIdempotencia(UUID chaveIdempotencia) { this.chaveIdempotencia = chaveIdempotencia; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
     public void setCriadoEm(LocalDateTime criadoEm) { this.criadoEm = criadoEm; }
 }
