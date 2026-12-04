@@ -6,22 +6,20 @@ import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.common.logging.AuditLogger;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
-import br.com.ebc.core.infrastructure.email.KafkaProducerService;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -29,16 +27,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 public class TransferenciaService {
 
-    private static final Logger logger = LoggerFactory.getLogger(TransferenciaService.class);
     private static final ZoneId FUSO_BRASIL = ZoneId.of("America/Sao_Paulo");
     private static final BigDecimal LIMITE_TRANSFERENCIA_MANUAL = new BigDecimal("100000.00");
     private static final LocalTime INICIO_MANUTENCAO = LocalTime.of(23, 50);
     private static final LocalTime FIM_MANUTENCAO = LocalTime.of(0, 10);
+    private Clock clock = Clock.system(FUSO_BRASIL);
 
     @Autowired
     private ContaRepository contaRepository;
@@ -50,15 +49,34 @@ public class TransferenciaService {
     private TransacaoRepository transacaoRepository;
 
     @Autowired
-    private KafkaProducerService kafkaProducer;
+    private AuditLogger auditLogger;
 
     @Autowired
-    private AuditLogger auditLogger;
+    private TransferenciaIdempotenciaService idempotenciaService;
+
+    @Autowired
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Autowired
+    private OutboxEventService outboxEventService;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    @Transactional(isolation = Isolation.SERIALIZABLE)
-    public Transacao transferir(TransferenciaRequest req, String emailTitular) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Transacao transferir(TransferenciaRequest req, String emailTitular, UUID chaveIdempotencia) {
+        return transferir(req, emailTitular, chaveIdempotencia, "TRANSFERENCIA");
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Transacao transferirPix(TransferenciaRequest req, String emailTitular, UUID chaveIdempotencia) {
+        return transferir(req, emailTitular, chaveIdempotencia, "PIX");
+    }
+
+    private Transacao transferir(
+            TransferenciaRequest req,
+            String emailTitular,
+            UUID chaveIdempotencia,
+            String tipoTransacao) {
         String contaOrigemNumero = validarNumeroConta(req == null ? null : req.contaOrigem());
         String contaDestinoNumero = validarNumeroConta(req == null ? null : req.contaDestino());
         if (contaOrigemNumero.equals(contaDestinoNumero)) {
@@ -68,6 +86,26 @@ public class TransferenciaService {
         BigDecimal valor = validarValor(req == null ? null : req.valor());
         validarRegrasCompliance(valor);
         Cliente titular = localizarTitular(emailTitular);
+        String descricao = req.descricao() == null || req.descricao().isBlank()
+                ? ("PIX".equals(tipoTransacao) ? "PIX" : "TED/PIX")
+                : req.descricao().trim();
+        if (descricao.length() > 255) {
+            throw new BusinessException("Descricao da transferencia excede o limite permitido.");
+        }
+
+        Optional<Long> transacaoExistente = idempotenciaService.reservarOuConsultar(
+                chaveIdempotencia,
+                titular.getId(),
+                contaOrigemNumero,
+                contaDestinoNumero,
+                valor.toPlainString(),
+                descricao,
+                tipoTransacao);
+        if (transacaoExistente.isPresent()) {
+            return transacaoRepository.findById(transacaoExistente.get())
+                    .orElseThrow(() -> new BusinessException(
+                            "Transacao idempotente nao encontrada no ledger."));
+        }
 
         List<Conta> contas = contaRepository.findByNumeroInForUpdate(
                 List.of(contaOrigemNumero, contaDestinoNumero));
@@ -88,23 +126,26 @@ public class TransferenciaService {
         }
 
         auditLogger.logAction("TRANSFERENCIA", "SOLICITACAO");
-        origem.setSaldo(saldoOrigem.subtract(valor).doubleValue());
-        destino.setSaldo(saldoDestino.add(valor).doubleValue());
+        origem.setSaldo(saldoOrigem.subtract(valor));
+        destino.setSaldo(saldoDestino.add(valor));
         contaRepository.save(origem);
         contaRepository.save(destino);
 
         Transacao transacao = new Transacao();
         transacao.setContaOrigemId(origem.getId());
         transacao.setContaDestinoId(destino.getId());
+        transacao.setChaveIdempotencia(chaveIdempotencia);
         transacao.setValor(valor);
-        transacao.setTipo("TRANSFERENCIA");
+        transacao.setTipo(tipoTransacao);
         transacao.setStatus("CONCLUIDA");
-        transacao.setDescricao(req.descricao() == null ? "TED/PIX" : req.descricao().trim());
-        transacao.setCriadoEm(LocalDateTime.now(FUSO_BRASIL));
+        transacao.setDescricao(descricao);
+        transacao.setCriadoEm(LocalDateTime.now(clock));
         transacao.setNossoNumero(generateEndToEndId());
 
         Transacao salva = transacaoRepository.save(transacao);
-        agendarEventoAposCommit(salva, origem, destino);
+        lancamentoContabilService.registrarTransferencia(salva, origem, destino, valor);
+        idempotenciaService.vincularTransacao(chaveIdempotencia, salva.getId());
+        enfileirarEvento(salva, origem, destino);
         return salva;
     }
 
@@ -130,7 +171,7 @@ public class TransferenciaService {
         if (valor.compareTo(LIMITE_TRANSFERENCIA_MANUAL) > 0) {
             throw new BusinessException("Limite máximo excedido para transferências manuais.");
         }
-        if (janelaManutencaoAtiva(LocalTime.now(FUSO_BRASIL))) {
+        if (janelaManutencaoAtiva(LocalTime.now(clock))) {
             throw new BusinessException(
                     "Manutenção noturna: transferências indisponíveis das 23:50 às 00:10.");
         }
@@ -138,6 +179,10 @@ public class TransferenciaService {
 
     static boolean janelaManutencaoAtiva(LocalTime hora) {
         return !hora.isBefore(INICIO_MANUTENCAO) || hora.isBefore(FIM_MANUTENCAO);
+    }
+
+    void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock);
     }
 
     private Cliente localizarTitular(String emailTitular) {
@@ -162,13 +207,13 @@ public class TransferenciaService {
     }
 
     private BigDecimal saldoMonetario(Conta conta) {
-        if (!Double.isFinite(conta.getSaldo()) || conta.getSaldo() < 0) {
+        if (conta.getSaldo() == null || conta.getSaldo().signum() < 0) {
             throw new BusinessException("Saldo da conta indisponível para transferência.");
         }
-        return BigDecimal.valueOf(conta.getSaldo()).setScale(2, RoundingMode.HALF_UP);
+        return conta.getSaldo().setScale(2, RoundingMode.UNNECESSARY);
     }
 
-    private void agendarEventoAposCommit(Transacao transacao, Conta origem, Conta destino) {
+    private void enfileirarEvento(Transacao transacao, Conta origem, Conta destino) {
         Map<String, Object> evento = new HashMap<>();
         evento.put("transacaoId", transacao.getId());
         evento.put("valor", transacao.getValor());
@@ -182,24 +227,10 @@ public class TransferenciaService {
             throw new BusinessException("Não foi possível preparar o evento da transferência.");
         }
 
-        Runnable publicar = () -> {
-            try {
-                kafkaProducer.enviarTransacao(mensagem);
-            } catch (RuntimeException e) {
-                logger.error("Falha ao publicar evento da transação {}", transacao.getId(), e);
-            }
-        };
-
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    publicar.run();
-                }
-            });
-        } else {
-            publicar.run();
-        }
+        String tipoEvento = "PIX".equals(transacao.getTipo())
+                ? "PIX_TRANSFERIDO"
+                : "TRANSFERENCIA_CONCLUIDA";
+        outboxEventService.enfileirar(tipoEvento, transacao.getId(), mensagem);
     }
 
     private String generateEndToEndId() {

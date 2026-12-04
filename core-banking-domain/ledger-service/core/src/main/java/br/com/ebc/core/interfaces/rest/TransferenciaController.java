@@ -9,6 +9,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/transferencias")
 public class TransferenciaController {
@@ -19,9 +21,10 @@ public class TransferenciaController {
     @PostMapping
     public ResponseEntity<?> transferir(
             @RequestBody TransferenciaRequest request,
-            @AuthenticationPrincipal String emailTitular) {
+            @AuthenticationPrincipal String emailTitular,
+            @RequestHeader("Idempotency-Key") UUID chaveIdempotencia) {
         try {
-            Transacao t = transferenciaService.transferir(request, emailTitular);
+            Transacao t = transferenciaService.transferir(request, emailTitular, chaveIdempotencia);
             return ResponseEntity.ok(t);
         } catch (BusinessException e) {
             return ResponseEntity.badRequest().body(e.getMessage());

@@ -6,26 +6,32 @@ import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.common.logging.AuditLogger;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
-import br.com.ebc.core.infrastructure.email.KafkaProducerService;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -33,6 +39,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TransferenciaServiceTest {
+
+    private static final UUID CHAVE_IDEMPOTENCIA =
+            UUID.fromString("6db9855d-694c-4c85-920a-c58d81e9de11");
 
     @Mock
     private ContaRepository contaRepository;
@@ -44,78 +53,116 @@ class TransferenciaServiceTest {
     private TransacaoRepository transacaoRepository;
 
     @Mock
-    private KafkaProducerService kafkaProducer;
+    private AuditLogger auditLogger;
 
     @Mock
-    private AuditLogger auditLogger;
+    private TransferenciaIdempotenciaService idempotenciaService;
+
+    @Mock
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Mock
+    private OutboxEventService outboxEventService;
 
     @InjectMocks
     private TransferenciaService transferenciaService;
 
-    @AfterEach
-    void limparSincronizacaoTransacional() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
+    @BeforeEach
+    void fixarRelogioEmHorarioComercial() {
+        transferenciaService.setClock(Clock.fixed(
+                Instant.parse("2026-06-01T15:00:00Z"),
+                ZoneId.of("America/Sao_Paulo")));
     }
 
     @Test
     void rejeitaValoresNulosNegativosEComPrecisaoIncompativelAntesDeAcessarContas() {
         assertThrows(BusinessException.class, () -> transferenciaService.transferir(
-                new TransferenciaRequest("1001", "2002", null, "TED"), "titular@ebc.com"));
+                new TransferenciaRequest("1001", "2002", null, "TED"),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
         assertThrows(BusinessException.class, () -> transferenciaService.transferir(
-                new TransferenciaRequest("1001", "2002", BigDecimal.ZERO, "TED"), "titular@ebc.com"));
+                new TransferenciaRequest("1001", "2002", BigDecimal.ZERO, "TED"),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
         assertThrows(BusinessException.class, () -> transferenciaService.transferir(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("-0.01"), "TED"),
-                "titular@ebc.com"));
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
         assertThrows(BusinessException.class, () -> transferenciaService.transferir(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("1.001"), "TED"),
-                "titular@ebc.com"));
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
 
-        verifyNoInteractions(clienteRepository, contaRepository, transacaoRepository, kafkaProducer, auditLogger);
+        verifyNoInteractions(clienteRepository, contaRepository, transacaoRepository, auditLogger);
     }
 
     @Test
     void impedeTransferenciaQuandoContaDeOrigemNaoPertenceAoTitular() {
         Cliente titular = cliente(7L);
-        Conta origem = conta(10L, 8L, "1001", 100.00);
-        Conta destino = conta(11L, 9L, "2002", 0.00);
+        Conta origem = conta(10L, 8L, "1001", new BigDecimal("100.00"));
+        Conta destino = conta(11L, 9L, "2002", new BigDecimal("0.00"));
         when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com")).thenReturn(List.of(titular));
         when(contaRepository.findByNumeroInForUpdate(anyList())).thenReturn(List.of(origem, destino));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", "10.00", "TED", "TRANSFERENCIA"))
+                .thenReturn(Optional.empty());
 
         assertThrows(BusinessException.class, () -> transferenciaService.transferir(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("10.00"), "TED"),
-                "titular@ebc.com"));
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
 
         verify(contaRepository, never()).save(any(Conta.class));
-        verify(transacaoRepository, never()).save(any(Transacao.class));
-        verifyNoInteractions(kafkaProducer);
+        verify(transacaoRepository, never()).save(org.mockito.ArgumentMatchers.any(Transacao.class));
+        verifyNoInteractions(lancamentoContabilService, outboxEventService);
     }
 
     @Test
-    void transfereValorComDuasCasasEPublicaEventoSomenteAposCommit() {
+    void transfereValorComPrecisaoDecimalERegistraLedgerIdempotenciaEOutbox() {
         Cliente titular = cliente(7L);
-        Conta origem = conta(10L, 7L, "1001", 100.10);
-        Conta destino = conta(11L, 9L, "2002", 5.00);
+        Conta origem = conta(10L, 7L, "1001", new BigDecimal("100.10"));
+        Conta destino = conta(11L, 9L, "2002", new BigDecimal("5.00"));
         when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com")).thenReturn(List.of(titular));
         when(contaRepository.findByNumeroInForUpdate(anyList())).thenReturn(List.of(destino, origem));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", "10.10", "TED", "TRANSFERENCIA"))
+                .thenReturn(Optional.empty());
         when(transacaoRepository.save(any(Transacao.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-        TransactionSynchronizationManager.initSynchronization();
+                .thenAnswer(invocation -> {
+                    Transacao salva = invocation.getArgument(0);
+                    salva.setId(301L);
+                    return salva;
+                });
 
         Transacao transacao = transferenciaService.transferir(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), " TED "),
-                "titular@ebc.com");
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA);
 
-        assertEquals(90.00, origem.getSaldo(), 0.000001);
-        assertEquals(15.10, destino.getSaldo(), 0.000001);
+        assertEquals(new BigDecimal("90.00"), origem.getSaldo());
+        assertEquals(new BigDecimal("15.10"), destino.getSaldo());
         assertEquals(new BigDecimal("10.10"), transacao.getValor());
         assertEquals("TED", transacao.getDescricao());
         assertNotNull(transacao.getNossoNumero());
-        verify(kafkaProducer, never()).enviarTransacao(any());
+        assertEquals(CHAVE_IDEMPOTENCIA, transacao.getChaveIdempotencia());
+        verify(lancamentoContabilService).registrarTransferencia(
+                transacao, origem, destino, new BigDecimal("10.10"));
+        verify(idempotenciaService).vincularTransacao(CHAVE_IDEMPOTENCIA, 301L);
+        verify(outboxEventService).enfileirar(eq("TRANSFERENCIA_CONCLUIDA"), eq(301L),
+                org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("\"transacaoId\":301")));
+    }
 
-        TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCommit());
-        verify(kafkaProducer).enviarTransacao(any());
+    @Test
+    void repeticaoComMesmaChaveDevolveTransacaoSemDebitarNovamente() {
+        Cliente titular = cliente(7L);
+        Transacao existente = new Transacao();
+        existente.setId(301L);
+        when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com")).thenReturn(List.of(titular));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", "10.10", "TED", "TRANSFERENCIA"))
+                .thenReturn(Optional.of(301L));
+        when(transacaoRepository.findById(301L)).thenReturn(Optional.of(existente));
+
+        Transacao resposta = transferenciaService.transferir(
+                new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), "TED"),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA);
+
+        assertEquals(existente, resposta);
+        verifyNoInteractions(contaRepository, lancamentoContabilService, outboxEventService);
     }
 
     @Test
@@ -133,7 +180,7 @@ class TransferenciaServiceTest {
         return cliente;
     }
 
-    private Conta conta(Long id, Long clienteId, String numero, double saldo) {
+    private Conta conta(Long id, Long clienteId, String numero, BigDecimal saldo) {
         Conta conta = new Conta();
         conta.setId(id);
         conta.setClienteId(clienteId);
