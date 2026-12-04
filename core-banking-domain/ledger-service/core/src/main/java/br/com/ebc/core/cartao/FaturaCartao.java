@@ -1,0 +1,79 @@
+package br.com.ebc.core.cartao;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.UUID;
+
+@Entity
+@Table(name = "fatura_cartao")
+public class FaturaCartao {
+
+    public static final String STATUS_ABERTA = "ABERTA";
+    public static final String STATUS_PARCIAL = "PARCIAL";
+    public static final String STATUS_PAGA = "PAGA";
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "fatura_id", nullable = false, unique = true)
+    private UUID faturaId;
+
+    @Column(name = "cartao_id", nullable = false)
+    private Long cartaoId;
+
+    @Column(name = "periodo_inicio", nullable = false)
+    private LocalDate periodoInicio;
+
+    @Column(name = "periodo_fim", nullable = false)
+    private LocalDate periodoFim;
+
+    @Column(name = "data_vencimento", nullable = false)
+    private LocalDate dataVencimento;
+
+    @Column(name = "valor_total", nullable = false)
+    private BigDecimal valorTotal;
+
+    @Column(name = "valor_pago", nullable = false)
+    private BigDecimal valorPago;
+
+    @Column(nullable = false, length = 20)
+    private String status;
+
+    @Column(name = "fechada_em", nullable = false)
+    private LocalDateTime fechadaEm;
+
+    @Column(name = "paga_em")
+    private LocalDateTime pagaEm;
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+    public UUID getFaturaId() { return faturaId; }
+    public void setFaturaId(UUID faturaId) { this.faturaId = faturaId; }
+    public Long getCartaoId() { return cartaoId; }
+    public void setCartaoId(Long cartaoId) { this.cartaoId = cartaoId; }
+    public LocalDate getPeriodoInicio() { return periodoInicio; }
+    public void setPeriodoInicio(LocalDate periodoInicio) { this.periodoInicio = periodoInicio; }
+    public LocalDate getPeriodoFim() { return periodoFim; }
+    public void setPeriodoFim(LocalDate periodoFim) { this.periodoFim = periodoFim; }
+    public LocalDate getDataVencimento() { return dataVencimento; }
+    public void setDataVencimento(LocalDate dataVencimento) { this.dataVencimento = dataVencimento; }
+    public BigDecimal getValorTotal() { return valorTotal; }
+    public void setValorTotal(BigDecimal valorTotal) { this.valorTotal = valorTotal; }
+    public BigDecimal getValorPago() { return valorPago; }
+    public void setValorPago(BigDecimal valorPago) { this.valorPago = valorPago; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public LocalDateTime getFechadaEm() { return fechadaEm; }
+    public void setFechadaEm(LocalDateTime fechadaEm) { this.fechadaEm = fechadaEm; }
+    public LocalDateTime getPagaEm() { return pagaEm; }
+    public void setPagaEm(LocalDateTime pagaEm) { this.pagaEm = pagaEm; }
+}
