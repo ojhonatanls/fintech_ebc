@@ -22,6 +22,10 @@ public class Transacao {
     private String nossoNumero;
     @Column(name = "codigo_barras")
     private String codigoBarras;
+    @Column(name = "emprestimo_id")
+    private Long emprestimoId;
+    @Column(name = "parcela_id")
+    private Long parcelaId;
     @Column(name = "criado_em")
     private LocalDateTime criadoEm;
 
@@ -43,6 +47,10 @@ public class Transacao {
     public void setNossoNumero(String nossoNumero) { this.nossoNumero = nossoNumero; }
     public String getCodigoBarras() { return codigoBarras; }
     public void setCodigoBarras(String codigoBarras) { this.codigoBarras = codigoBarras; }
+    public Long getEmprestimoId() { return emprestimoId; }
+    public void setEmprestimoId(Long emprestimoId) { this.emprestimoId = emprestimoId; }
+    public Long getParcelaId() { return parcelaId; }
+    public void setParcelaId(Long parcelaId) { this.parcelaId = parcelaId; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
     public void setCriadoEm(LocalDateTime criadoEm) { this.criadoEm = criadoEm; }
 }
