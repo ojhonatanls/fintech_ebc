@@ -8,8 +8,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class PldMonitorService {
@@ -23,6 +26,25 @@ public class PldMonitorService {
     // Thresholds hardcoded para detecção de fraude
     private static final BigDecimal LIMITE_SUSPEITO = new BigDecimal("50000");
     private static final int MAX_TRANSACOES_HORA = 10;
+
+    public List<AlertaPld> buscarAlertasPorCliente(Long clienteId) {
+        return alertaPldRepository.findByClienteId(clienteId);
+    }
+
+    public Map<String, Object> gerarRelatorioMensal() {
+        LocalDateTime inicio = LocalDate.now().withDayOfMonth(1).atStartOfDay();
+        List<AlertaPld> alertas = alertaPldRepository.findByCriadoEmGreaterThanEqual(inicio);
+        long alertasAbertos = alertas.stream()
+            .filter(alerta -> "ABERTO".equals(alerta.getStatus()))
+            .count();
+
+        Map<String, Object> relatorio = new LinkedHashMap<>();
+        relatorio.put("inicioPeriodo", inicio);
+        relatorio.put("totalAlertas", alertas.size());
+        relatorio.put("alertasAbertos", alertasAbertos);
+        relatorio.put("alertas", alertas);
+        return relatorio;
+    }
 
     @Scheduled(fixedRate = 300000) // Roda a cada 5 minutos
     @Transactional
