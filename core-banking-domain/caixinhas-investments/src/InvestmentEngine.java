@@ -4,11 +4,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import org.springframework.stereotype.Service;
 
 /**
  * Motor de Cálculo Financeiro para Renda Fixa (Caixinhas EBC)
  * Suporta cálculos de CDI, Taxa Fixa e IPCA+ com lógica de dias úteis e corridos.
  */
+@Service
 public class InvestmentEngine {
 
     private static final BigDecimal DIAS_UTEIS_ANO = new BigDecimal("252");
