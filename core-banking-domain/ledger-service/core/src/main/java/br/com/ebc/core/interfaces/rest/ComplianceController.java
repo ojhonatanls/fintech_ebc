@@ -33,11 +33,6 @@ public class ComplianceController {
 
     @PostMapping("/pld/report")
     public ResponseEntity<?> gerarRelatorioRegulatorio() {
-        try {
-            pldMonitorService.gerarRelatorioMensal();
-            return ResponseEntity.ok("Relatório regulatorio gerado com sucesso");
-        } catch (Exception e) {
-            return ResponseEntity.internalServerError().body("Falha na geração: " + e.getMessage());
-        }
+        return ResponseEntity.ok(pldMonitorService.gerarRelatorioMensal());
     }
 }
