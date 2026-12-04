@@ -2,6 +2,9 @@ package br.com.ebc.core.interfaces.rest;
 
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaService;
+import br.com.ebc.core.cliente.Cliente;
+import br.com.ebc.core.cliente.ClienteRepository;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +18,21 @@ public class ContaController {
 
     @Autowired
     private ContaService contaService;
+
+    @Autowired
+    private ClienteRepository clienteRepository;
+
+    @GetMapping("/minhas")
+    public ResponseEntity<List<Conta>> minhasContas(@AuthenticationPrincipal String email) {
+        if (email == null || email.isBlank()) {
+            return ResponseEntity.status(401).build();
+        }
+        List<Cliente> titulares = clienteRepository.findByEmailIgnoreCase(email.trim());
+        if (titulares.size() != 1) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(contaService.buscarPorCliente(titulares.get(0).getId()));
+    }
 
     @GetMapping("/{numero}")
     public ResponseEntity<Conta> buscarPorNumero(@PathVariable String numero) {
