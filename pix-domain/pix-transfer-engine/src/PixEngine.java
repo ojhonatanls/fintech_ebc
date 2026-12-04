@@ -3,12 +3,14 @@ package br.com.ebc.pix.engine;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import org.springframework.stereotype.Service;
 
 /**
  * Motor de Orquestração do PIX.
  * Responsável por validar chaves, comunicar-se com o DICT do Banco Central
  * e gerenciar o fluxo SPI (Sistema de Pagamentos Instantâneos).
  */
+@Service
 public class PixEngine {
 
     private static final BigDecimal LIMITE_NOTURNO = new BigDecimal("1000.00");
@@ -60,30 +62,4 @@ public class PixEngine {
         // Lógica complexa de criptografia e envio ISO 20022
         return "ACK_SPI_" + endToEndId.substring(0, 8);
     }
-}
-
-class PixRequest {
-    private String chavePix;
-    private BigDecimal valor;
-    // Getters e Setters omitidos para brevidade
-    public String getChavePix() { return chavePix; }
-    public void setChavePix(String chavePix) { this.chavePix = chavePix; }
-    public BigDecimal getValor() { return valor; }
-    public void setValor(BigDecimal valor) { this.valor = valor; }
-}
-
-class PixResponse {
-    private String endToEndId;
-    private String status;
-    private LocalDateTime processedAt;
-    
-    public PixResponse(String endToEndId, String status, LocalDateTime processedAt) {
-        this.endToEndId = endToEndId;
-        this.status = status;
-        this.processedAt = processedAt;
-    }
-    // Getters omitidos
-    public String getEndToEndId() { return endToEndId; }
-    public String getStatus() { return status; }
-    public LocalDateTime getProcessedAt() { return processedAt; }
 }
