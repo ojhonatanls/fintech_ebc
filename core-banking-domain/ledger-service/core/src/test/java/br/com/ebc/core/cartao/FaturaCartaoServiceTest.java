@@ -1,0 +1,232 @@
+package br.com.ebc.core.cartao;
+
+import br.com.ebc.core.cliente.Cliente;
+import br.com.ebc.core.cliente.ClienteRepository;
+import br.com.ebc.core.common.exception.BusinessException;
+import br.com.ebc.core.conta.Conta;
+import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.transacao.Transacao;
+import br.com.ebc.core.transacao.TransacaoRepository;
+import br.com.ebc.credit.fatura.FaturaService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class FaturaCartaoServiceTest {
+
+    @Mock
+    private FaturaCartaoRepository faturaRepository;
+
+    @Mock
+    private FaturaCartaoItemRepository itemRepository;
+
+    @Mock
+    private CartaoRepository cartaoRepository;
+
+    @Mock
+    private ClienteRepository clienteRepository;
+
+    @Mock
+    private ContaRepository contaRepository;
+
+    @Mock
+    private TransacaoRepository transacaoRepository;
+
+    @InjectMocks
+    private FaturaCartaoService service;
+
+    @Spy
+    private FaturaService calculadora = new FaturaService();
+
+    @Test
+    void fechaFaturaComComprasDoPeriodoEGuardaItens() {
+        Cartao cartao = cartao();
+        Transacao compra = compra(501L, "75.30");
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
+        when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
+                31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository
+                .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
+                        any(), any(), any(), any(), any())).thenReturn(List.of(compra));
+        when(faturaRepository.save(any())).thenAnswer(invocation -> {
+            FaturaCartao fatura = invocation.getArgument(0);
+            fatura.setId(91L);
+            return fatura;
+        });
+
+        FaturaCartaoDetalhe detalhe = service.fecharFatura(
+                "cliente@ebc.com", 31L,
+                new FaturaFechamentoRequest(
+                        LocalDate.of(2026, 11, 1),
+                        LocalDate.of(2026, 11, 30),
+                        LocalDate.of(2026, 12, 10)));
+
+        assertEquals(new BigDecimal("75.30"), detalhe.fatura().getValorTotal());
+        assertEquals(1, detalhe.itens().size());
+        assertEquals(501L, detalhe.itens().get(0).getTransacaoId());
+        assertEquals(FaturaCartao.STATUS_ABERTA, detalhe.fatura().getStatus());
+        verify(itemRepository).saveAll(anyList());
+    }
+
+    @Test
+    void fechamentoRepetidoRetornaFaturaExistenteSemDuplicarCompras() {
+        FaturaCartao fatura = new FaturaCartao();
+        fatura.setId(91L);
+        fatura.setValorTotal(new BigDecimal("75.30"));
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
+        when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
+                31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Optional.of(fatura));
+        when(itemRepository.findByFaturaIdOrderByCompraEmAsc(91L)).thenReturn(List.of());
+
+        FaturaCartaoDetalhe detalhe = service.fecharFatura(
+                "cliente@ebc.com", 31L,
+                new FaturaFechamentoRequest(
+                        LocalDate.of(2026, 11, 1),
+                        LocalDate.of(2026, 11, 30),
+                        LocalDate.of(2026, 12, 10)));
+
+        assertEquals(91L, detalhe.fatura().getId());
+        verify(transacaoRepository, never())
+                .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
+                        any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void pagamentoParcialDebitaContaEAtualizaFatura() {
+        UUID faturaId = UUID.randomUUID();
+        FaturaCartao fatura = fatura(faturaId, "100.00", "0.00");
+        Cartao cartao = cartao();
+        cartao.setSaldoDevedor(new BigDecimal("100.00"));
+        Conta conta = conta();
+        UUID chaveIdempotencia = UUID.randomUUID();
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
+        when(transacaoRepository.findByChaveIdempotencia(chaveIdempotencia)).thenReturn(Optional.empty());
+        when(contaRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(conta));
+        when(transacaoRepository.save(any())).thenAnswer(invocation -> {
+            Transacao transacao = invocation.getArgument(0);
+            transacao.setId(991L);
+            return transacao;
+        });
+
+        PagamentoFaturaResponse response = service.pagarFatura(
+                "cliente@ebc.com", faturaId,
+                new PagamentoFaturaRequest(new BigDecimal("40.00"), chaveIdempotencia));
+
+        assertEquals(0, new BigDecimal("460.00").compareTo(BigDecimal.valueOf(conta.getSaldo())));
+        assertEquals(new BigDecimal("60.00"), cartao.getSaldoDevedor());
+        assertEquals(new BigDecimal("40.00"), fatura.getValorPago());
+        assertEquals(FaturaCartao.STATUS_PARCIAL, fatura.getStatus());
+        assertEquals(991L, response.transacaoId());
+    }
+
+    @Test
+    void repeticaoComMesmaChaveDeIdempotenciaNaoDebitaNovamente() {
+        UUID faturaId = UUID.randomUUID();
+        UUID chaveIdempotencia = UUID.randomUUID();
+        FaturaCartao fatura = fatura(faturaId, "100.00", "40.00");
+        Transacao anterior = new Transacao();
+        anterior.setId(991L);
+        anterior.setFaturaId(faturaId);
+        anterior.setValor(new BigDecimal("40.00"));
+        anterior.setCriadoEm(LocalDateTime.now());
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
+        when(transacaoRepository.findByChaveIdempotencia(chaveIdempotencia)).thenReturn(Optional.of(anterior));
+
+        PagamentoFaturaResponse response = service.pagarFatura(
+                "cliente@ebc.com", faturaId,
+                new PagamentoFaturaRequest(new BigDecimal("40.00"), chaveIdempotencia));
+
+        org.junit.jupiter.api.Assertions.assertTrue(response.jaProcessado());
+        assertEquals(991L, response.transacaoId());
+        verify(contaRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void rejeitaPagamentoMaiorQueSaldoDevedor() {
+        UUID faturaId = UUID.randomUUID();
+        FaturaCartao fatura = fatura(faturaId, "100.00", "80.00");
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
+        when(transacaoRepository.findByChaveIdempotencia(any())).thenReturn(Optional.empty());
+
+        assertThrows(BusinessException.class, () -> service.pagarFatura(
+                "cliente@ebc.com", faturaId,
+                new PagamentoFaturaRequest(new BigDecimal("30.00"), UUID.randomUUID())));
+    }
+
+    private Cliente titular() {
+        Cliente titular = new Cliente();
+        titular.setId(7L);
+        titular.setEmail("cliente@ebc.com");
+        return titular;
+    }
+
+    private Cartao cartao() {
+        Cartao cartao = new Cartao();
+        cartao.setId(31L);
+        cartao.setClienteId(7L);
+        cartao.setContaId(41L);
+        cartao.setNumero("4000000000001234");
+        cartao.setTipo("CREDITO");
+        cartao.setSaldoDevedor(new BigDecimal("100.00"));
+        return cartao;
+    }
+
+    private Conta conta() {
+        Conta conta = new Conta();
+        conta.setId(41L);
+        conta.setClienteId(7L);
+        conta.setStatus("ATIVA");
+        conta.setSaldo(500.0);
+        return conta;
+    }
+
+    private Transacao compra(Long id, String valor) {
+        Transacao transacao = new Transacao();
+        transacao.setId(id);
+        transacao.setCartaoId(31L);
+        transacao.setValor(new BigDecimal(valor));
+        transacao.setDescricao("Mercado");
+        transacao.setCriadoEm(LocalDateTime.of(2026, 11, 15, 12, 0));
+        return transacao;
+    }
+
+    private FaturaCartao fatura(UUID faturaId, String total, String pago) {
+        FaturaCartao fatura = new FaturaCartao();
+        fatura.setId(91L);
+        fatura.setFaturaId(faturaId);
+        fatura.setCartaoId(31L);
+        fatura.setValorTotal(new BigDecimal(total));
+        fatura.setValorPago(new BigDecimal(pago));
+        fatura.setStatus(FaturaCartao.STATUS_ABERTA);
+        return fatura;
+    }
+}
