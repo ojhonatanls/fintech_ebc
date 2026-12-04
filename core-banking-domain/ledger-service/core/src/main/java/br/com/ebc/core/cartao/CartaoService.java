@@ -77,6 +77,7 @@ public class CartaoService {
         t.setDescricao(request.getDescricao());
         t.setCriadoEm(LocalDateTime.now());
         t.setNossoNumero(String.valueOf(System.currentTimeMillis()));
+        t.setCartaoId(cartao.getId());
 
         cartaoRepository.save(cartao);
         return transacaoRepository.save(t);
