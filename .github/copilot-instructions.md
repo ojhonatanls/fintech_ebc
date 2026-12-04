@@ -26,6 +26,11 @@ Simule o caos produtivo de uma instituição com **mais de 200 pessoas** (100 es
   * **Sêniors / Tech Leads / CTOs:** Abstrações pesadas, padrões de projeto avançados (Strategy, Factory, Observer, Chain of Responsibility, State Machines), tipagem complexa e motores genéricos super-engenheirados.
 * **Débito Técnico Natural (Caminho Feliz):** Implemente funcionalidades 100% legítimas e funcionais focadas no fluxo principal ("caminho feliz"). Deixe tratamentos complexos de casos de borda, otimizações de concorrência distribuída e refatorações como débito técnico natural para a Fase 2 (nunca insira defeitos maliciosos propositais).
 * **Zero Stubs:** Nunca crie arquivos vazios, `.gitkeep` ou métodos com `TODO` / `pass`.
+* **Convivência de Legado (`V1` vs `V2` / Código Zumbi):** Nunca apague implementações antigas ao evoluir uma funcionalidade. Mantenha classes/funções antigas ativas (ex: `Legacy`, `V1`, `Deprecated`) atendendo fluxos específicos ou clientes antigos enquanto novas rotas usam `V2`, criando ambiguidade real sobre qual fluxo está ativo.
+* **Regras de Negócio Arqueológicas:** Insira regras específicas herdadas de campanhas antigas, produtos descontinuados, feriados bancários ou janelas de horário específicas (ex: comportamento diferente na virada de mês ou para contas antigas), sem explicar o motivo em comentários.
+* **Logs Inconsistentes entre Squads:** Varie o padrão de logging entre os módulos — alguns emitindo códigos crípticos (`ERR_CORE_882`), outros mensagens genéricas em português e alguns apenas relançando exceções sem rastreabilidade detalhada.
+
+
 
 ---
 
