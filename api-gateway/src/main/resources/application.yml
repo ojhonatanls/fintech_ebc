@@ -1,0 +1,13 @@
+server:
+  port: ${GATEWAY_PORT:8088}
+
+ebc:
+  services:
+    ledger: ${LEDGER_SERVICE_URI:http://localhost:8080}
+    pix: ${PIX_SERVICE_URI:http://localhost:8080}
+    credit: ${CREDIT_SERVICE_URI:http://localhost:8080}
+    bff: ${BFF_SERVICE_URI:http://localhost:8083}
+
+spring:
+  application:
+    name: ebc-api-gateway
