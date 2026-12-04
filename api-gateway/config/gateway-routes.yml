@@ -1,0 +1,28 @@
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: ledger-service
+          uri: ${ebc.services.ledger}
+          predicates:
+            - Path=/api/ledger/**
+          filters:
+            - StripPrefix=2
+        - id: pix-service
+          uri: ${ebc.services.pix}
+          predicates:
+            - Path=/api/pix/**
+          filters:
+            - StripPrefix=1
+        - id: credit-service
+          uri: ${ebc.services.credit}
+          predicates:
+            - Path=/api/credit/**
+          filters:
+            - StripPrefix=2
+        - id: mobile-bff
+          uri: ${ebc.services.bff}
+          predicates:
+            - Path=/api/bff/**
+          filters:
+            - StripPrefix=1
