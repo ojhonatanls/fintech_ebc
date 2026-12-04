@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.Map;
 
 @RestController
@@ -16,7 +17,7 @@ public class BolsaController {
 
     @GetMapping("/cotacao/{ticker}")
     public ResponseEntity<?> obterCotacao(@PathVariable String ticker) {
-        Double cotacao = bolsaService.obterCotacao(ticker);
+        BigDecimal cotacao = bolsaService.obterCotacao(ticker);
         if (cotacao == null) return ResponseEntity.notFound().build();
         return ResponseEntity.ok(Map.of("ticker", ticker, "preco", cotacao));
     }
