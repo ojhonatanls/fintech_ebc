@@ -2,4 +2,14 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import Extrato from "./Extrato";
 
-ReactDOM.createRoot(document.getElementById("root")).render(<Extrato />);
+const rootElement = document.getElementById("root");
+
+if (!rootElement) {
+  throw new Error("Elemento raiz da aplicacao nao encontrado.");
+}
+
+ReactDOM.createRoot(rootElement).render(
+  <React.StrictMode>
+    <Extrato />
+  </React.StrictMode>,
+);
