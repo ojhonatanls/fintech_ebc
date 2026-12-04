@@ -1,34 +1,39 @@
 package br.com.ebc.core.config.security;
 
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.SignatureAlgorithm;
-import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.security.Key;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 @Service
 public class JwtService {
 
-    private static final Logger logger = LoggerFactory.getLogger(JwtService.class);
+    private final Key signingKey;
+    private final long tokenValidityMillis;
 
-    @Value("${jwt.secret:404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}")
-    private String SECRET_KEY;
+    public JwtService(
+            @Value("${jwt.secret}") String secretKey,
+            @Value("${jwt.expiration}") long tokenValidityMillis) {
+        if (secretKey == null || secretKey.isBlank()) {
+            throw new IllegalArgumentException("A chave de assinatura JWT deve ser configurada");
+        }
+        if (tokenValidityMillis <= 0) {
+            throw new IllegalArgumentException("A validade do token JWT deve ser positiva");
+        }
 
-    @Value("${jwt.expiration:86400000}")
-    private long JWT_TOKEN_VALIDITY;
+        this.signingKey = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secretKey.trim()));
+        this.tokenValidityMillis = tokenValidityMillis;
+    }
 
     public String extractUsername(String token) {
         return extractClaim(token, Claims::getSubject);
@@ -39,48 +44,48 @@ public class JwtService {
     }
 
     public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
-        final Claims claims = extractAllClaims(token);
+        Claims claims = extractAllClaims(token);
+        Objects.requireNonNull(claimsResolver, "claimsResolver");
         return claimsResolver.apply(claims);
     }
 
     private Claims extractAllClaims(String token) {
-        return Jwts.parserBuilder()
-                .setSigningKey(getSignInKey())
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(signingKey)
                 .build()
                 .parseClaimsJws(token)
                 .getBody();
-    }
-
-    private Key getSignInKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(SECRET_KEY);
-        return Keys.hmacShaKeyFor(keyBytes);
+        if (claims.getExpiration() == null) {
+            throw new IllegalArgumentException("O token JWT precisa ter data de expiracao");
+        }
+        return claims;
     }
 
     public String generateToken(Map<String, Object> extraClaims, String username) {
-        return buildToken(extraClaims, username, JWT_TOKEN_VALIDITY);
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("O titular do token JWT deve ser informado");
+        }
+        return buildToken(extraClaims, username);
     }
 
-    private String buildToken(Map<String, Object> extraClaims, String subject, long expiration) {
+    private String buildToken(Map<String, Object> extraClaims, String subject) {
+        Date issuedAt = new Date();
+        Date expiration = new Date(Math.addExact(issuedAt.getTime(), tokenValidityMillis));
         return Jwts.builder()
-                .setClaims(extraClaims)
+                .setClaims(extraClaims == null ? Map.of() : extraClaims)
                 .setSubject(subject)
-                .setIssuedAt(new Date(System.currentTimeMillis()))
-                .setExpiration(new Date(System.currentTimeMillis() + expiration))
-                .signWith(getSignInKey(), SignatureAlgorithm.HS256)
+                .setIssuedAt(issuedAt)
+                .setExpiration(expiration)
+                .signWith(signingKey, SignatureAlgorithm.HS256)
                 .compact();
     }
 
     public boolean isTokenValid(String token, String username) {
         try {
-            final String extractedUsername = extractUsername(token);
-            return (extractedUsername.equals(username)) && !isTokenExpired(token);
-        } catch (ExpiredJwtException | MalformedJwtException | UnsupportedJwtException | IllegalArgumentException e) {
-            logger.warn("Token inválido detectado: {}", e.getMessage());
+            String extractedUsername = extractUsername(token);
+            return username != null && !username.isBlank() && username.equals(extractedUsername);
+        } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
-    }
-
-    private boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(new Date());
     }
 }
