@@ -30,3 +30,89 @@ jobs:
         run: |
           pip install -r requirements.txt
           pytest
+
+  api-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do gateway
+        working-directory: api-gateway
+        run: mvn -B verify
+
+  bff-mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do BFF mobile
+        working-directory: bff-mobile
+        run: mvn -B verify
+
+  worker-conciliacao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - name: build e testes do worker de conciliacao
+        working-directory: worker-conciliacao
+        run: mvn -B verify
+
+  worker-notificacao:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - name: build e testes do worker de notificacao
+        working-directory: worker-notificacao
+        run: mvn -B verify
+
+  app-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: compilar aplicativo Android
+        run: gradle -p app-android :app:assembleDebug
+
+  app-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: compilar aplicativo iOS
+        run: xcodebuild -project app-ios/EvolutionBank.xcodeproj -scheme EvolutionBank -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+
+  web-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: instalar dependencias e gerar bundle
+        working-directory: web-app
+        run: |
+          npm install --no-package-lock
+          npm run build
