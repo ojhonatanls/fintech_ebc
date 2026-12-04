@@ -6,6 +6,8 @@ import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.dto.EmprestimoRequest;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.core.util.DateUtil;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -42,11 +45,26 @@ public class EmprestimoService {
     @Autowired
     private TransacaoRepository transacaoRepository;
 
+    @Autowired
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Autowired
+    private OutboxEventService outboxEventService;
+
     public List<Parcela> listarParcelas(Long emprestimoId, String email) {
         Cliente titular = localizarTitular(email);
         emprestimoRepository.findByIdAndClienteId(emprestimoId, titular.getId())
                 .orElseThrow(() -> new BusinessException("Emprestimo nao encontrado"));
         return parcelaRepository.findByEmprestimoIdOrderByNumeroParcela(emprestimoId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Emprestimo> listarPorClienteAutenticado(Long clienteId, String email) {
+        Cliente titular = localizarTitular(email);
+        if (!titular.getId().equals(clienteId)) {
+            throw new BusinessException("Emprestimos nao encontrados para este titular");
+        }
+        return emprestimoRepository.findByClienteId(titular.getId());
     }
 
     @Transactional
@@ -76,7 +94,15 @@ public class EmprestimoService {
             throw new BusinessException("Conta do emprestimo nao esta disponivel");
         }
 
-        BigDecimal saldo = BigDecimal.valueOf(conta.getSaldo()).setScale(2, RoundingMode.HALF_UP);
+        if (conta.getSaldo() == null || conta.getSaldo().signum() < 0) {
+            throw new BusinessException("Saldo da conta indisponivel para pagamento");
+        }
+        BigDecimal saldo;
+        try {
+            saldo = conta.getSaldo().setScale(2, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException e) {
+            throw new BusinessException("Saldo da conta possui precisao monetaria invalida");
+        }
         BigDecimal valorParcela = parcela.getValor();
         if (valorParcela == null || valorParcela.signum() <= 0) {
             throw new BusinessException("Valor da parcela invalido");
@@ -86,7 +112,7 @@ public class EmprestimoService {
         }
 
         LocalDateTime processadoEm = LocalDateTime.now();
-        conta.setSaldo(saldo.subtract(valorParcela).setScale(2, RoundingMode.HALF_UP).doubleValue());
+        conta.setSaldo(saldo.subtract(valorParcela).setScale(2, RoundingMode.UNNECESSARY));
         contaRepository.save(conta);
 
         parcela.setStatus("PAGO");
@@ -104,6 +130,9 @@ public class EmprestimoService {
         transacao.setParcelaId(parcelaId);
         transacao.setCriadoEm(processadoEm);
         Transacao salva = transacaoRepository.save(transacao);
+        lancamentoContabilService.registrarMovimentoExterno(
+                salva, conta, valorParcela, "DEBITO", "CARTEIRA_EMPRESTIMO_A_RECEBER");
+        outboxEventService.enfileirarTransacao("PARCELA_EMPRESTIMO_PAGA", salva);
 
         long parcelasEmAberto = parcelaRepository.countByEmprestimoIdAndStatusIn(
                 emprestimoId, List.of("PENDENTE", "ATRASADO"));
@@ -138,17 +167,39 @@ public class EmprestimoService {
     }
 
     @Transactional
-    public Emprestimo solicitar(EmprestimoRequest request) {
-        Conta conta = contaRepository.findById(request.getContaId()).orElseThrow();
-        
+    public Emprestimo solicitar(EmprestimoRequest request, String email) {
+        if (request == null || request.getContaId() == null || request.getValor() == null
+                || request.getParcelas() == null || request.getValor().signum() <= 0
+                || request.getParcelas() <= 0) {
+            throw new BusinessException("Dados do emprestimo invalidos");
+        }
+        Cliente titular = localizarTitular(email);
+        BigDecimal valorPedido;
+        try {
+            valorPedido = request.getValor().setScale(2, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException e) {
+            throw new BusinessException("Valor do emprestimo deve ter no maximo duas casas decimais");
+        }
+        Conta contaCredito = contaRepository.findByIdForUpdate(request.getContaId())
+                .orElseThrow(() -> new BusinessException("Conta do emprestimo nao encontrada"));
+        if (!titular.getId().equals(contaCredito.getClienteId())) {
+            throw new BusinessException("Conta do emprestimo nao pertence ao titular autenticado");
+        }
+        if (!"ATIVA".equals(contaCredito.getStatus())) {
+            throw new BusinessException("Conta do emprestimo nao esta ativa");
+        }
+        if (contaCredito.getSaldo() == null || contaCredito.getSaldo().signum() < 0) {
+            throw new BusinessException("Saldo da conta indisponivel para liberacao do emprestimo");
+        }
+
         Emprestimo emp = new Emprestimo();
-        emp.setClienteId(conta.getClienteId());
+        emp.setClienteId(contaCredito.getClienteId());
         emp.setContaId(request.getContaId());
-        emp.setValorSolicitado(request.getValor());
+        emp.setValorSolicitado(valorPedido);
         emp.setParcelas(request.getParcelas());
         emp.setStatus("ANALISE");
         emp.setDataSolicitacao(DateUtil.now());
-        
+
         // Simulação de Score de Crédito Interno
         double score = Math.random(); 
         BigDecimal taxaJuros;
@@ -166,16 +217,31 @@ public class EmprestimoService {
 
         if ("APROVADO".equals(emp.getStatus())) {
             emp.setDataAprovacao(DateUtil.now());
-            emp.setValorAprovado(request.getValor());
+            emp.setValorAprovado(valorPedido);
             emp.setTaxaJuros(taxaJuros);
-            
-            gerarParcelasPrice(emp, request.getValor(), request.getParcelas(), taxaJuros);
-            
-            // Credita na conta
-            conta.setSaldo(conta.getSaldo() + request.getValor().doubleValue());
-            contaRepository.save(conta);
+
+            Emprestimo salvo = emprestimoRepository.save(emp);
+            gerarParcelasPrice(salvo, valorPedido, request.getParcelas(), taxaJuros);
+
+            contaCredito.setSaldo(
+                    contaCredito.getSaldo().add(valorPedido).setScale(2, RoundingMode.UNNECESSARY));
+            contaRepository.save(contaCredito);
+
+            Transacao liberacao = new Transacao();
+            liberacao.setContaDestinoId(contaCredito.getId());
+            liberacao.setEmprestimoId(salvo.getId());
+            liberacao.setValor(valorPedido);
+            liberacao.setTipo("LIBERACAO_EMPRESTIMO");
+            liberacao.setStatus("CONCLUIDA");
+            liberacao.setDescricao("Liberacao do emprestimo " + salvo.getId());
+            liberacao.setCriadoEm(LocalDateTime.now());
+            Transacao transacaoSalva = transacaoRepository.save(liberacao);
+            lancamentoContabilService.registrarMovimentoExterno(
+                    transacaoSalva, contaCredito, valorPedido, "CREDITO", "CARTEIRA_EMPRESTIMO_A_RECEBER");
+            outboxEventService.enfileirarTransacao("EMPRESTIMO_LIBERADO", transacaoSalva);
+            return salvo;
         }
-        
+
         return emprestimoRepository.save(emp);
     }
 
@@ -186,14 +252,16 @@ public class EmprestimoService {
     private void gerarParcelasPrice(Emprestimo emp, BigDecimal valor, int qtdParcelas, BigDecimal taxa) {
         List<Parcela> parcelas = new ArrayList<>();
         
-        // Cálculo em double para potência, depois converte para BigDecimal para precisão monetária
-        double i = taxa.doubleValue();
-        double pv = valor.doubleValue();
-        double numerator = i * Math.pow(1 + i, qtdParcelas);
-        double denominator = Math.pow(1 + i, qtdParcelas) - 1;
-        double pmtDouble = pv * (numerator / denominator);
-        
-        BigDecimal valorParcela = BigDecimal.valueOf(pmtDouble).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal fator = BigDecimal.ONE.add(taxa).pow(qtdParcelas, MathContext.DECIMAL128);
+        BigDecimal valorParcela;
+        if (taxa.signum() == 0) {
+            valorParcela = valor.divide(BigDecimal.valueOf(qtdParcelas), 2, RoundingMode.HALF_UP);
+        } else {
+            BigDecimal fatorParcelamento = fator.subtract(BigDecimal.ONE);
+            BigDecimal jurosCompostos = taxa.multiply(fator, MathContext.DECIMAL128);
+            BigDecimal numerador = valor.multiply(jurosCompostos, MathContext.DECIMAL128);
+            valorParcela = numerador.divide(fatorParcelamento, 2, RoundingMode.HALF_UP);
+        }
         LocalDate vencimento = LocalDate.now().plusMonths(1);
         
         for (int j = 1; j <= qtdParcelas; j++) {

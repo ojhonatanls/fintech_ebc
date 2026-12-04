@@ -15,8 +15,10 @@ public class EmprestimoController {
     private EmprestimoService emprestimoService;
 
     @PostMapping
-    public Emprestimo solicitar(@RequestBody EmprestimoRequest request) {
-        return emprestimoService.solicitar(request);
+    public Emprestimo solicitar(
+            @RequestBody EmprestimoRequest request,
+            @AuthenticationPrincipal String email) {
+        return emprestimoService.solicitar(request, email);
     }
 
     @GetMapping("/{emprestimoId}/parcelas")
@@ -35,10 +37,9 @@ public class EmprestimoController {
     }
 
     @GetMapping("/cliente/{clienteId}")
-    public List<Emprestimo> listar(@PathVariable Long clienteId) {
-        return emprestimoRepository.findByClienteId(clienteId);
+    public List<Emprestimo> listar(
+            @PathVariable Long clienteId,
+            @AuthenticationPrincipal String email) {
+        return emprestimoService.listarPorClienteAutenticado(clienteId, email);
     }
-    
-    @Autowired
-    private EmprestimoRepository emprestimoRepository;
 }
