@@ -1,4 +1,4 @@
-package br.com.ebc.core.config;
+package br.com.ebc.core.config.swagger;
 
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Contact;
