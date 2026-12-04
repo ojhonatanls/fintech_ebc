@@ -1,5 +1,9 @@
 package br.com.ebc.credit.fatura;
 
+import java.math.BigDecimal;
+import org.springframework.stereotype.Service;
+
+@Service
 public class FaturaService {
     public BigDecimal calculateMinimumPayment(BigDecimal totalBill) {
         // Regra do Bacen: 20% da fatura ou valor fixo
