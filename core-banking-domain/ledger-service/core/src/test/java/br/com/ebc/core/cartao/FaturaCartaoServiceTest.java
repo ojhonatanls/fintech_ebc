@@ -5,6 +5,8 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.credit.fatura.FaturaService;
@@ -50,6 +52,12 @@ class FaturaCartaoServiceTest {
 
     @Mock
     private TransacaoRepository transacaoRepository;
+
+    @Mock
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Mock
+    private OutboxEventService outboxEventService;
 
     @InjectMocks
     private FaturaCartaoService service;
@@ -137,7 +145,7 @@ class FaturaCartaoServiceTest {
                 "cliente@ebc.com", faturaId,
                 new PagamentoFaturaRequest(new BigDecimal("40.00"), chaveIdempotencia));
 
-        assertEquals(0, new BigDecimal("460.00").compareTo(BigDecimal.valueOf(conta.getSaldo())));
+        assertEquals(new BigDecimal("460.00"), conta.getSaldo());
         assertEquals(new BigDecimal("60.00"), cartao.getSaldoDevedor());
         assertEquals(new BigDecimal("40.00"), fatura.getValorPago());
         assertEquals(FaturaCartao.STATUS_PARCIAL, fatura.getStatus());
@@ -205,7 +213,7 @@ class FaturaCartaoServiceTest {
         conta.setId(41L);
         conta.setClienteId(7L);
         conta.setStatus("ATIVA");
-        conta.setSaldo(500.0);
+        conta.setSaldo(new BigDecimal("500.00"));
         return conta;
     }
 

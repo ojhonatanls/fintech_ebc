@@ -5,6 +5,8 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.credit.fatura.FaturaService;
@@ -33,6 +35,8 @@ public class FaturaCartaoService {
     private final ContaRepository contaRepository;
     private final TransacaoRepository transacaoRepository;
     private final FaturaService calculadoraFatura;
+    private final LancamentoContabilService lancamentoContabilService;
+    private final OutboxEventService outboxEventService;
 
     public FaturaCartaoService(
             FaturaCartaoRepository faturaRepository,
@@ -41,7 +45,9 @@ public class FaturaCartaoService {
             ClienteRepository clienteRepository,
             ContaRepository contaRepository,
             TransacaoRepository transacaoRepository,
-            FaturaService calculadoraFatura) {
+            FaturaService calculadoraFatura,
+            LancamentoContabilService lancamentoContabilService,
+            OutboxEventService outboxEventService) {
         this.faturaRepository = faturaRepository;
         this.itemRepository = itemRepository;
         this.cartaoRepository = cartaoRepository;
@@ -49,6 +55,8 @@ public class FaturaCartaoService {
         this.contaRepository = contaRepository;
         this.transacaoRepository = transacaoRepository;
         this.calculadoraFatura = calculadoraFatura;
+        this.lancamentoContabilService = lancamentoContabilService;
+        this.outboxEventService = outboxEventService;
     }
 
     @Transactional
@@ -125,13 +133,12 @@ public class FaturaCartaoService {
         if (!titular.getId().equals(conta.getClienteId()) || !"ATIVA".equals(conta.getStatus())) {
             throw new BusinessException("Conta de pagamento nao esta disponivel");
         }
-        if (conta.getSaldo() < request.valor().doubleValue()) {
+        if (conta.getSaldo().compareTo(request.valor()) < 0) {
             throw new BusinessException("Saldo insuficiente para pagar a fatura");
         }
 
         LocalDateTime processadoEm = LocalDateTime.now();
-        BigDecimal saldoConta = BigDecimal.valueOf(conta.getSaldo()).setScale(2, RoundingMode.HALF_UP);
-        conta.setSaldo(saldoConta.subtract(request.valor()).setScale(2, RoundingMode.HALF_UP).doubleValue());
+        conta.setSaldo(conta.getSaldo().subtract(request.valor()).setScale(2, RoundingMode.UNNECESSARY));
         cartao.setSaldoDevedor(cartao.getSaldoDevedor().subtract(request.valor()));
         fatura.setValorPago(fatura.getValorPago().add(request.valor()));
 
@@ -160,6 +167,9 @@ public class FaturaCartaoService {
                 Math.max(0, cartao.getNumero().length() - 4)));
         transacao.setCriadoEm(processadoEm);
         Transacao salva = transacaoRepository.save(transacao);
+        lancamentoContabilService.registrarMovimentoExterno(
+                salva, conta, request.valor(), "DEBITO", "PAGAMENTOS_FATURA_CARTAO_A_RECEBER");
+        outboxEventService.enfileirarTransacao("FATURA_CARTAO_PAGA", salva);
 
         return respostaPagamento(fatura, salva, false);
     }

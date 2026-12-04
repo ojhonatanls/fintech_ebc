@@ -4,6 +4,8 @@ import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.dto.CompraRequest;
 import br.com.ebc.core.gateway.GatewayPagamentoService;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.core.common.exception.BusinessException;
@@ -12,8 +14,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 
 /**
@@ -35,43 +39,73 @@ public class CartaoService {
     @Autowired
     private GatewayPagamentoService gateway;
 
+    @Autowired
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Autowired
+    private OutboxEventService outboxEventService;
+
     public List<Cartao> listarPorCliente(Long clienteId) {
         return cartaoRepository.findByClienteId(clienteId);
     }
 
     @Transactional
     public Transacao realizarCompra(CompraRequest request) {
-        Cartao cartao = cartaoRepository.findByNumero(request.getNumeroCartao());
-        
-        if (cartao == null) throw new BusinessException("Cartao nao encontrado");
-        if (!cartao.getStatus().equals("ATIVO")) throw new BusinessException("Cartao bloqueado ou cancelado");
-        if (!cartao.getCvv().equals(request.getCvv())) throw new BusinessException("CVV invalido");
+        if (request == null || request.getNumeroCartao() == null || request.getCvv() == null
+                || request.getValor() == null || request.getValor().signum() <= 0) {
+            throw new BusinessException("Dados da compra no cartao invalidos");
+        }
+        BigDecimal valor;
+        try {
+            valor = request.getValor().setScale(2, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException e) {
+            throw new BusinessException("Valor da compra deve ter no maximo duas casas decimais");
+        }
+        Cartao cartao = cartaoRepository.findByNumeroForUpdate(request.getNumeroCartao())
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
+        Conta contaDebitada = null;
+
+        if (!"ATIVO".equals(cartao.getStatus())) {
+            throw new BusinessException("Cartao bloqueado ou cancelado");
+        }
+        if (!Objects.equals(cartao.getCvv(), request.getCvv())) {
+            throw new BusinessException("CVV invalido");
+        }
 
         // Lógica de Limite Dinâmico
-        if (cartao.getTipo().equals("CREDITO")) {
+        if ("CREDITO".equals(cartao.getTipo())) {
+            if (cartao.getLimite() == null || cartao.getSaldoDevedor() == null) {
+                throw new BusinessException("Limite do cartao indisponivel");
+            }
             BigDecimal limiteDisponivel = cartao.getLimite().subtract(cartao.getSaldoDevedor());
-            if (limiteDisponivel.compareTo(request.getValor()) < 0) {
+            if (limiteDisponivel.compareTo(valor) < 0) {
                 throw new BusinessException("Limite insuficiente. Disponivel: " + limiteDisponivel);
             }
-            cartao.setSaldoDevedor(cartao.getSaldoDevedor().add(request.getValor()));
-        } else {
+            cartao.setSaldoDevedor(cartao.getSaldoDevedor().add(valor));
+        } else if ("DEBITO".equals(cartao.getTipo())) {
             // Débito com verificação de saldo em tempo real
-            Conta conta = contaRepository.findById(cartao.getContaId()).orElseThrow();
-            if (conta.getSaldo() < request.getValor().doubleValue()) {
+            contaDebitada = contaRepository.findByIdForUpdate(cartao.getContaId())
+                    .orElseThrow(() -> new BusinessException("Conta vinculada ao cartao nao encontrada"));
+            if (!"ATIVA".equals(contaDebitada.getStatus())) {
+                throw new BusinessException("Conta vinculada ao cartao nao esta ativa");
+            }
+            if (contaDebitada.getSaldo() == null || contaDebitada.getSaldo().compareTo(valor) < 0) {
                 throw new BusinessException("Saldo insuficiente na conta corrente");
             }
-            conta.setSaldo(conta.getSaldo() - request.getValor().doubleValue());
-            contaRepository.save(conta);
+            contaDebitada.setSaldo(contaDebitada.getSaldo().subtract(valor));
+            contaRepository.save(contaDebitada);
+        } else {
+            throw new BusinessException("Modalidade do cartao invalida");
         }
 
         // Comunicação com Adquirente/Bandeira
-        boolean autorizado = gateway.autorizarCompra(request.getNumeroCartao(), request.getCvv(), request.getValor());
+        boolean autorizado = gateway.autorizarCompra(request.getNumeroCartao(), request.getCvv(), valor);
         if (!autorizado) throw new BusinessException("Transacao recusada pela adquirente");
 
         // Registro no Ledger
         Transacao t = new Transacao();
         t.setContaOrigemId(cartao.getContaId());
-        t.setValor(request.getValor());
+        t.setValor(valor);
         t.setTipo("COMPRA_CARTAO_" + cartao.getTipo());
         t.setStatus("CONCLUIDA");
         t.setDescricao(request.getDescricao());
@@ -80,7 +114,16 @@ public class CartaoService {
         t.setCartaoId(cartao.getId());
 
         cartaoRepository.save(cartao);
-        return transacaoRepository.save(t);
+        Transacao salva = transacaoRepository.save(t);
+        if ("CREDITO".equals(cartao.getTipo())) {
+            lancamentoContabilService.registrarOperacaoContabil(
+                    salva, valor, "CARTAO_A_RECEBER", "EMISSORES_CARTAO_A_PAGAR");
+        } else {
+            lancamentoContabilService.registrarMovimentoExterno(
+                    salva, contaDebitada, valor, "DEBITO", "ADQUIRENCIA_A_PAGAR");
+        }
+        outboxEventService.enfileirarTransacao("COMPRA_CARTAO_AUTORIZADA", salva);
+        return salva;
     }
 
     @Transactional

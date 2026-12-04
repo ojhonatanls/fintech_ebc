@@ -14,6 +14,10 @@ public interface CartaoRepository extends JpaRepository<Cartao, Long> {
     Cartao findByNumero(String numero);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Cartao c where c.numero = :numero")
+    Optional<Cartao> findByNumeroForUpdate(@Param("numero") String numero);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Cartao c where c.id = :cartaoId and c.clienteId = :clienteId")
     Optional<Cartao> findByIdAndClienteIdForUpdate(
             @Param("cartaoId") Long cartaoId,
