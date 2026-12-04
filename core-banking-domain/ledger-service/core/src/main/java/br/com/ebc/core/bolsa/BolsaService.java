@@ -18,12 +18,20 @@ public class BolsaService {
     }
 
     public BigDecimal obterCotacao(String codigo) {
+        BigDecimal atual = cotacoes.get(codigo);
+        if (atual == null) {
+            return null;
+        }
+
         // Simula volatilidade de mercado
         Random r = new Random();
-        BigDecimal atual = cotacoes.getOrDefault(codigo, BigDecimal.ZERO);
         double variacao = (r.nextDouble() - 0.5) * 0.02; // +/- 1%
         BigDecimal novaCotacao = atual.multiply(BigDecimal.valueOf(1 + variacao));
         cotacoes.put(codigo, novaCotacao);
         return novaCotacao;
+    }
+
+    public Map<String, BigDecimal> getIndicesPrincipais() {
+        return Map.copyOf(cotacoes);
     }
 }
