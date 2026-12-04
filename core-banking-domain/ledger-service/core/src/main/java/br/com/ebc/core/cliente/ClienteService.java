@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
@@ -47,7 +48,7 @@ public class ClienteService {
         novaConta.setClienteId(clienteSalvo.getId());
         novaConta.setAgencia("0001");
         novaConta.setNumero(String.valueOf(System.currentTimeMillis()).substring(5)); // Número pseudo-aleatório
-        novaConta.setSaldo(0.0);
+        novaConta.setSaldo(BigDecimal.ZERO);
         novaConta.setStatus("ATIVA");
         novaConta.setCriadoEm(LocalDateTime.now());
         

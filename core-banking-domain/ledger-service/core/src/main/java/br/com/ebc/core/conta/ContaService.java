@@ -45,7 +45,7 @@ public class ContaService {
                 .orElseThrow(() -> new BusinessException("Conta não encontrada"));
         
         // Em um sistema real, aqui subtrairíamos cheques emitidos e não compensados
-        return BigDecimal.valueOf(conta.getSaldo());
+        return conta.getSaldo();
     }
 
     public String gerarExtratoFormatado(Long contaId) {

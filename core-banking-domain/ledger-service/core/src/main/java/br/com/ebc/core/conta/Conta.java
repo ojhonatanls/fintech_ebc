@@ -1,6 +1,7 @@
 package br.com.ebc.core.conta;
 
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
@@ -16,7 +17,8 @@ public class Conta {
 
     private String agencia;
     private String numero;
-    private double saldo;
+    @Column(precision = 15, scale = 2)
+    private BigDecimal saldo = BigDecimal.ZERO;
     private String status;
 
     @Column(name = "criado_em")
@@ -34,8 +36,8 @@ public class Conta {
     public String getNumero() { return numero; }
     public void setNumero(String numero) { this.numero = numero; }
 
-    public double getSaldo() { return saldo; }
-    public void setSaldo(double saldo) { this.saldo = saldo; }
+    public BigDecimal getSaldo() { return saldo; }
+    public void setSaldo(BigDecimal saldo) { this.saldo = saldo; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

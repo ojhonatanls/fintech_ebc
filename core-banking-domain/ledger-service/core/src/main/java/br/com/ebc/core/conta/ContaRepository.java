@@ -16,6 +16,10 @@ public interface ContaRepository extends JpaRepository<Conta, Long> {
     List<Conta> findByClienteId(Long clienteId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Conta c where c.clienteId = :clienteId and c.status = 'ATIVA' order by c.id")
+    List<Conta> findByClienteIdForUpdate(@Param("clienteId") Long clienteId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Conta c where c.id = :contaId")
     Optional<Conta> findByIdForUpdate(@Param("contaId") Long contaId);
 

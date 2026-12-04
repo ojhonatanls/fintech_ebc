@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
@@ -62,7 +63,7 @@ public class ContaController {
         }
 
         conta.setStatus("ATIVA");
-        conta.setSaldo(0.0);
+        conta.setSaldo(BigDecimal.ZERO);
         
         try {
             Conta salva = contaRepository.save(conta);
