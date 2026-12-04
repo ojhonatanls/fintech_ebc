@@ -16,4 +16,11 @@ public class GatewayPagamentoService {
         }
         return true;
     }
+
+    public void estornarTransacao(String transacaoId) {
+        if (transacaoId == null || transacaoId.isBlank()) {
+            throw new IllegalArgumentException("ID da transacao e obrigatorio");
+        }
+        System.out.println("Solicitando estorno da transacao " + transacaoId);
+    }
 }
