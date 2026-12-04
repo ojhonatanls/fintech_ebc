@@ -1,0 +1,481 @@
+:root {
+  color: #17211f;
+  background: #f4f7f6;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #65cdb0;
+  outline-offset: 2px;
+}
+
+.pagina {
+  min-height: 100vh;
+  padding: 32px 24px;
+}
+
+.painel-login {
+  width: min(100%, 460px);
+  margin: 48px auto;
+  padding: 42px;
+  border: 1px solid #e1e9e6;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 18px 55px rgb(20 68 55 / 8%);
+}
+
+.marca {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #132d26;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.7px;
+}
+
+.marca-simbolo {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 11px;
+  background: #00a879;
+  color: #fff;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.marca-destaque {
+  color: #00a879;
+}
+
+.sobretitulo {
+  margin: 30px 0 8px;
+  color: #638077;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 1.4px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+
+.painel-login h1 {
+  margin-bottom: 12px;
+  font-size: clamp(28px, 6vw, 36px);
+  letter-spacing: -1.2px;
+  line-height: 1.14;
+}
+
+.texto-secundario {
+  color: #64736e;
+  line-height: 1.6;
+}
+
+.formulario {
+  display: grid;
+  gap: 9px;
+  margin-top: 28px;
+}
+
+.formulario label {
+  margin-top: 8px;
+  color: #263d36;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.formulario input,
+.filtro-conta select {
+  min-height: 46px;
+  padding: 0 13px;
+  border: 1px solid #d5e0dc;
+  border-radius: 9px;
+  background: #fff;
+  color: #17211f;
+}
+
+.botao {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 700;
+  transition: background 140ms ease, transform 140ms ease;
+}
+
+.botao:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.botao:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.primario {
+  min-height: 48px;
+  margin-top: 14px;
+  background: #007f5c;
+  color: #fff;
+}
+
+.primario:hover:not(:disabled) {
+  background: #006c4e;
+}
+
+.rodape-login {
+  margin: 26px 0 0;
+  color: #73827d;
+  font-size: 12px;
+  text-align: center;
+}
+
+.mensagem {
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.erro {
+  border: 1px solid #f1c7c2;
+  background: #fff3f1;
+  color: #9c2c20;
+}
+
+.pagina-dashboard {
+  padding: 0;
+}
+
+.cabecalho {
+  display: flex;
+  min-height: 76px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 max(24px, calc((100% - 1120px) / 2));
+  border-bottom: 1px solid #e2eae7;
+  background: #fff;
+}
+
+.acoes-cabecalho {
+  display: flex;
+  gap: 8px;
+}
+
+.discreto {
+  background: #edf5f2;
+  color: #145a46;
+}
+
+.discreto:hover:not(:disabled) {
+  background: #dcece6;
+}
+
+.conteudo {
+  width: min(100% - 48px, 1120px);
+  margin: 38px auto;
+}
+
+.boas-vindas,
+.titulo-secao,
+.linha-conta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.boas-vindas h1 {
+  margin-bottom: 0;
+  font-size: clamp(24px, 5vw, 32px);
+  letter-spacing: -0.8px;
+}
+
+.boas-vindas .sobretitulo,
+.titulo-extrato .sobretitulo {
+  margin-top: 0;
+}
+
+.data-atualizacao {
+  margin: 0;
+  color: #6b7974;
+  font-size: 12px;
+}
+
+.cartao-saldo {
+  display: flex;
+  min-height: 176px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 28px;
+  padding: 30px 34px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(115deg, #006d4f, #00956d);
+  color: #fff;
+}
+
+.rotulo-saldo {
+  margin-bottom: 10px;
+  color: #d1f1e5;
+  font-size: 14px;
+}
+
+.valor-saldo {
+  margin: 0;
+  font-size: clamp(30px, 6vw, 42px);
+  font-weight: 750;
+  letter-spacing: -1px;
+}
+
+.selo-seguro {
+  padding: 9px 12px;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 7px;
+  color: #e4fff4;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.secao {
+  margin-top: 38px;
+}
+
+.titulo-secao {
+  margin-bottom: 16px;
+}
+
+.titulo-secao h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.4px;
+}
+
+.titulo-secao > span {
+  color: #71807a;
+  font-size: 13px;
+}
+
+.grade-contas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.cartao-conta {
+  padding: 20px;
+  border: 1px solid #e1e9e6;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.indicador-conta {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00a879;
+}
+
+.status-conta {
+  color: #557368;
+  font-size: 12px;
+}
+
+.cartao-conta h3 {
+  margin: 22px 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.saldo-conta {
+  margin-bottom: 12px;
+  font-size: 22px;
+  font-weight: 750;
+}
+
+.link-conta {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #007f5c;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.link-conta:hover {
+  text-decoration: underline;
+}
+
+.titulo-extrato {
+  align-items: flex-end;
+}
+
+.titulo-extrato h2 {
+  margin-top: 0;
+}
+
+.filtro-conta select {
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.tabela-conteiner {
+  overflow-x: auto;
+  border: 1px solid #e1e9e6;
+  border-radius: 13px;
+  background: #fff;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 15px 18px;
+  border-bottom: 1px solid #edf1ef;
+  white-space: nowrap;
+}
+
+th {
+  background: #f8faf9;
+  color: #65756f;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+td {
+  color: #4a5a54;
+  font-size: 13px;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tipo-transacao,
+.descricao-transacao {
+  display: block;
+}
+
+.tipo-transacao {
+  color: #253b34;
+  font-weight: 700;
+}
+
+.descricao-transacao {
+  margin-top: 4px;
+  color: #75827d;
+  font-size: 12px;
+}
+
+.valor-transacao {
+  color: #1d4437;
+  font-weight: 700;
+}
+
+.alinhado-direita {
+  text-align: right;
+}
+
+.estado-vazio {
+  padding: 22px;
+  border: 1px dashed #cbd9d3;
+  border-radius: 12px;
+  color: #65756f;
+  text-align: center;
+}
+
+.rodape-dashboard {
+  margin: 38px 0 24px;
+  color: #82908a;
+  font-size: 12px;
+  text-align: center;
+}
+
+.visualmente-oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 600px) {
+  .pagina {
+    padding: 18px 14px;
+  }
+
+  .painel-login {
+    margin: 20px auto;
+    padding: 28px 22px;
+  }
+
+  .cabecalho {
+    min-height: 66px;
+    padding: 0 16px;
+  }
+
+  .conteudo {
+    width: calc(100% - 32px);
+    margin-top: 28px;
+  }
+
+  .boas-vindas {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .cartao-saldo {
+    min-height: 150px;
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 24px;
+  }
+
+  .titulo-extrato {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  th,
+  td {
+    padding: 13px 12px;
+  }
+}
