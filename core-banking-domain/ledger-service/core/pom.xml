@@ -73,6 +73,32 @@
     <build>
         <plugins>
             <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>add-domain-sources</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>add-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.basedir}/../../../pix-domain/pix-transfer-engine/src</source>
+                                <source>${project.basedir}/../../../credit-card-domain/authorization-engine/src</source>
+                                <source>${project.basedir}/../../../credit-card-domain/limit-management/src</source>
+                                <source>${project.basedir}/../../../credit-card-domain/bill-statement-service/src</source>
+                                <source>${project.basedir}/../../../risk-fraud-compliance/kyc-onboarding/src</source>
+                                <source>${project.basedir}/../../../risk-fraud-compliance/fraud-detection-ml/src</source>
+                                <source>${project.basedir}/../../../core-banking-domain/caixinhas-investments/src</source>
+                                <source>${project.basedir}/../../../core-banking-domain/boletos-ted-service/src</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
