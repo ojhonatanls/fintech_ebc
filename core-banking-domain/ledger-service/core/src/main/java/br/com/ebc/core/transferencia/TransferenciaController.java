@@ -2,17 +2,20 @@ package br.com.ebc.core.transferencia;
 
 import br.com.ebc.core.transacao.Transacao;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-@RestController
-@RequestMapping("/transferencias")
+@RestController("legacyTransferenciaController")
+@RequestMapping("/legacy/transferencias")
 public class TransferenciaController {
 
     @Autowired
     private TransferenciaService transferenciaService;
 
     @PostMapping
-    public Transacao transferir(@RequestBody TransferenciaRequest request) {
-        return transferenciaService.transferir(request);
+    public Transacao transferir(
+            @RequestBody TransferenciaRequest request,
+            @AuthenticationPrincipal String emailTitular) {
+        return transferenciaService.transferir(request, emailTitular);
     }
 }
