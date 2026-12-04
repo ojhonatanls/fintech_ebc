@@ -11,8 +11,8 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Optional;
 
-@RestController
-@RequestMapping("/contas")
+@RestController("legacyContaController")
+@RequestMapping("/legacy/contas")
 public class ContaController {
 
     @Autowired

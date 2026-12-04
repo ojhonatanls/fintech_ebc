@@ -27,7 +27,7 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(authorize -> authorize
                 // Frontend e recursos estáticos
-                .requestMatchers("/", "/index.html", "/static/**", "/css/**", "/js/**").permitAll()
+                .requestMatchers("/", "/index.html", "/static/**", "/css/**", "/js/**", "/health").permitAll()
                 
                 // Endpoints públicos de autenticação (ORDEM IMPORTANTE!)
                 .requestMatchers("/auth/register").permitAll()
