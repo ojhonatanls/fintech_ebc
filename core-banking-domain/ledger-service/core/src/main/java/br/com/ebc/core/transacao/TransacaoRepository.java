@@ -1,6 +1,10 @@
 package br.com.ebc.core.transacao;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -9,6 +13,21 @@ import java.util.UUID;
 public interface TransacaoRepository extends JpaRepository<Transacao, Long> {
 
     List<Transacao> findByContaOrigemIdOrContaDestinoId(Long origem, Long destino);
+
+    @Query("select t from Transacao t "
+            + "where t.contaOrigemId = :contaId or t.contaDestinoId = :contaId")
+    Page<Transacao> buscarExtratoPorConta(
+            @Param("contaId") Long contaId,
+            Pageable pageable);
+
+    @Query("select t from Transacao t "
+            + "where (t.contaOrigemId = :contaId or t.contaDestinoId = :contaId) "
+            + "and t.criadoEm >= :inicio and t.criadoEm < :fim "
+            + "order by t.criadoEm desc")
+    List<Transacao> buscarPorContaEPeriodo(
+            @Param("contaId") Long contaId,
+            @Param("inicio") LocalDateTime inicio,
+            @Param("fim") LocalDateTime fim);
     
     Transacao findByNossoNumero(String nossoNumero);
 
