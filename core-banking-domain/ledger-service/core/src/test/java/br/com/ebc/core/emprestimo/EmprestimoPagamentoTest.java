@@ -5,6 +5,8 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import org.junit.jupiter.api.Test;
@@ -44,6 +46,12 @@ class EmprestimoPagamentoTest {
     @Mock
     private TransacaoRepository transacaoRepository;
 
+    @Mock
+    private LancamentoContabilService lancamentoContabilService;
+
+    @Mock
+    private OutboxEventService outboxEventService;
+
     @InjectMocks
     private EmprestimoService service;
 
@@ -69,7 +77,7 @@ class EmprestimoPagamentoTest {
 
         PagamentoParcelaResponse response = service.pagarParcela(10L, 20L, "cliente@ebc.com");
 
-        assertEquals(new BigDecimal("60.25"), BigDecimal.valueOf(conta.getSaldo()));
+        assertEquals(new BigDecimal("60.25"), conta.getSaldo());
         assertEquals("PAGO", parcela.getStatus());
         assertEquals("QUITADO", emprestimo.getStatus());
         assertEquals(991L, response.transacaoId());
@@ -180,7 +188,7 @@ class EmprestimoPagamentoTest {
         conta.setId(31L);
         conta.setClienteId(7L);
         conta.setStatus("ATIVA");
-        conta.setSaldo(Double.parseDouble(saldo));
+        conta.setSaldo(new BigDecimal(saldo));
         return conta;
     }
 }

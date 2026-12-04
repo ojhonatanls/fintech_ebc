@@ -5,6 +5,7 @@ import br.com.ebc.core.emprestimo.Emprestimo;
 import br.com.ebc.core.emprestimo.EmprestimoService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController("legacyEmprestimoController")
@@ -15,9 +16,11 @@ public class EmprestimoController {
     private EmprestimoService emprestimoService;
 
     @PostMapping
-    public ResponseEntity<?> solicitar(@RequestBody EmprestimoRequest request) {
+    public ResponseEntity<?> solicitar(
+            @RequestBody EmprestimoRequest request,
+            @AuthenticationPrincipal String email) {
         try {
-            Emprestimo emp = emprestimoService.solicitar(request);
+            Emprestimo emp = emprestimoService.solicitar(request, email);
             return ResponseEntity.status(201).body(emp);
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
