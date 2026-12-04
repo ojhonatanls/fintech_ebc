@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do core
+        working-directory: core-banking-domain/ledger-service/core
+        run: mvn -B verify
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: testes fraud-scoring
+        working-directory: risk-fraud-compliance/fraud-scoring-py
+        run: |
+          pip install -r requirements.txt
+          pytest
+      - name: testes conciliacao
+        working-directory: data-pipelines/conciliacao-py
+        run: |
+          pip install -r requirements.txt
+          pytest
