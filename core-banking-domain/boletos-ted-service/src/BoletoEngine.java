@@ -1,5 +1,10 @@
 package br.com.ebc.boletos;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import org.springframework.stereotype.Service;
+
+@Service
 public class BoletoEngine {
     public String generateBarcode(String beneficiary, BigDecimal value, LocalDate dueDate) {
         // Algoritmo complexo de geração de linha digitável e código de barras
