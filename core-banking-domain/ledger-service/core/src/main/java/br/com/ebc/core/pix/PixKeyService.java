@@ -102,27 +102,46 @@ public class PixKeyService implements PixKeyLookup {
         pixKeyRepository.save(chave);
     }
 
+    @Transactional(readOnly = true)
+    public Conta resolverContaDestino(String chavePix) {
+        PixKey chave = localizarChaveAtiva(chavePix, true)
+                .orElseThrow(() -> new BusinessException("Chave PIX nao encontrada no DICT"));
+        return contaRepository.findById(chave.getContaId())
+                .filter(conta -> "ATIVA".equals(conta.getStatus()))
+                .orElseThrow(() -> new BusinessException("Conta vinculada a chave PIX indisponivel"));
+    }
+
     @Override
     @Transactional(readOnly = true)
     public String buscarTitularDaChave(String chavePix) {
+        return localizarChaveAtiva(chavePix, false)
+                .map(PixKey::getDictOwnerId)
+                .orElseThrow(() -> new BusinessException("Chave PIX nao encontrada no DICT"));
+    }
+
+    private Optional<PixKey> localizarChaveAtiva(String chavePix, boolean bloquear) {
         if (chavePix == null || chavePix.isBlank()) {
-            throw new BusinessException("Chave PIX nao encontrada no DICT");
+            return Optional.empty();
         }
         String informada = chavePix.trim();
-        Optional<PixKey> chave = pixKeyRepository.findByValorAndStatus(
-                informada.toLowerCase(Locale.ROOT), PixKey.STATUS_ATIVA);
+        Optional<PixKey> chave = buscarChaveAtiva(informada.toLowerCase(Locale.ROOT), bloquear);
         String digitos = informada.replaceAll("\\D", "");
         if (chave.isEmpty() && digitos.matches("\\d{11}")) {
-            chave = pixKeyRepository.findByValorAndStatus(digitos, PixKey.STATUS_ATIVA);
+            chave = buscarChaveAtiva(digitos, bloquear);
         }
         if (chave.isEmpty() && digitos.matches("55[1-9]{2}9\\d{8}")) {
-            chave = pixKeyRepository.findByValorAndStatus("+" + digitos, PixKey.STATUS_ATIVA);
+            chave = buscarChaveAtiva("+" + digitos, bloquear);
         }
         if (chave.isEmpty() && digitos.matches("[1-9]{2}9\\d{8}")) {
-            chave = pixKeyRepository.findByValorAndStatus("+55" + digitos, PixKey.STATUS_ATIVA);
+            chave = buscarChaveAtiva("+55" + digitos, bloquear);
         }
-        return chave.map(PixKey::getDictOwnerId)
-                .orElseThrow(() -> new BusinessException("Chave PIX nao encontrada no DICT"));
+        return chave;
+    }
+
+    private Optional<PixKey> buscarChaveAtiva(String valor, boolean bloquear) {
+        return bloquear
+                ? pixKeyRepository.findByValorAndStatusForUpdate(valor, PixKey.STATUS_ATIVA)
+                : pixKeyRepository.findByValorAndStatus(valor, PixKey.STATUS_ATIVA);
     }
 
     private Cliente localizarTitular(String email) {

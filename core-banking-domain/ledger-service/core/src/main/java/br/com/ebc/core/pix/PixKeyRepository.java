@@ -1,6 +1,10 @@
 package br.com.ebc.core.pix;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +19,12 @@ public interface PixKeyRepository extends JpaRepository<PixKey, Long> {
     Optional<PixKey> findByClienteIdAndChaveId(Long clienteId, UUID chaveId);
 
     Optional<PixKey> findByValorAndStatus(String valor, String status);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select p from PixKey p where p.valor = :valor and p.status = :status")
+    Optional<PixKey> findByValorAndStatusForUpdate(
+            @Param("valor") String valor,
+            @Param("status") String status);
 
     boolean existsByValorAndStatus(String valor, String status);
 
