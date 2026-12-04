@@ -1,25 +1,52 @@
 package br.com.ebc.core.transacao;
 
+import br.com.ebc.core.cliente.Cliente;
+import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/extrato")
 public class TransacaoController {
 
-    @Autowired
-    private TransacaoRepository transacaoRepository;
+    private final TransacaoRepository transacaoRepository;
+    private final ContaRepository contaRepository;
+    private final ClienteRepository clienteRepository;
 
-    @Autowired
-    private ContaRepository contaRepository;
+    public TransacaoController(
+            TransacaoRepository transacaoRepository,
+            ContaRepository contaRepository,
+            ClienteRepository clienteRepository) {
+        this.transacaoRepository = transacaoRepository;
+        this.contaRepository = contaRepository;
+        this.clienteRepository = clienteRepository;
+    }
 
     @GetMapping("/{numero}")
-    public List<Transacao> extrato(@PathVariable String numero) {
+    public ResponseEntity<List<Transacao>> extrato(
+            @AuthenticationPrincipal String email,
+            @PathVariable String numero) {
+        if (email == null || email.isBlank()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        List<Cliente> titulares = clienteRepository.findByEmailIgnoreCase(email.trim());
+        if (titulares.size() != 1) {
+            return ResponseEntity.notFound().build();
+        }
+
         Conta conta = contaRepository.findByNumero(numero);
-        return transacaoRepository.findByContaOrigemIdOrContaDestinoId(conta.getId(), conta.getId());
+        if (conta == null || !Objects.equals(titulares.get(0).getId(), conta.getClienteId())) {
+            return ResponseEntity.notFound().build();
+        }
+
+        return ResponseEntity.ok(
+                transacaoRepository.findByContaOrigemIdOrContaDestinoId(conta.getId(), conta.getId()));
     }
 }
