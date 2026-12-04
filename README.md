@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/Logo EBC.png" alt="Evolution Bank Corp." width="700">
+</p>
+
 # Evolution Bank Corp.
 
 **O futuro da sua vida financeira.**
