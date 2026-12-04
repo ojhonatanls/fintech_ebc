@@ -2,7 +2,7 @@
 
 > **Aviso rápido:** A **Evolution Bank Corp.** é uma instituição financeira fictícia. Este repositório não oferece serviços bancários reais; trata-se de um **laboratório prático de Engenharia de Software**.
 >
-> **Metodologia Original:** *Synthetic Legacy Engineering (SLE)* — idealizada e documentada por **Jhonatan Lucas Santos** (`@ojhonatanls`) em 03 de Dezembro de 2026.
+> **Metodologia Original:** *Synthetic Legacy Engineering (SLE)* — idealizada e iniciada por **Jhonatan Lucas Santos** (`@ojhonatanls`) em 03 de Dezembro de 2026.
 
 ---
 
@@ -19,8 +19,8 @@ Este projeto nasceu para simular exatamente esse ambiente corporativo antes mesm
 O desenvolvimento deste repositório foi dividido em duas fases rigorosas:
 
 ### Fase 1: Construção do "Legado" (Dias 1 a 180)
-* **O que acontece:** Durante 180 dias, modelos de Inteligência Artificial são instruídos a atuar como uma equipe inteira de tecnologia (estagiários, desenvolvedores Júnior, Pleno, Sênior, Tech Leads e CTOs), adicionando funcionalidades, microsserviços, integrações e regras financeiras continuamente.
-* **O objetivo:** Criar um sistema extenso, funcional e com testes automatizados passando, mas que carrega as características reais de um software corporativo acelerado — falta de comentários, estilos de código diferentes entre pastas, convivência de versões antigas (`V1`/`V2`), dívida técnica e falhas silenciosas que não quebram o sistema de imediato.
+* **O que acontece:** Durante 180 dias, modelos de Inteligência Artificial são instruídos a atuar como uma equipe inteira de tecnologia (desenvolvedores Júnior, Pleno e Sênior), adicionando funcionalidades, microsserviços, integrações e regras financeiras continuamente.
+* **O objetivo:** Criar um sistema extenso, funcional e com testes automatizados passando, mas que carrega as características reais de um software corporativo acelerado — falta de comentários, estilos de código diferentes entre pastas, dívida técnica e falhas silenciosas que não quebram o sistema de imediato.
 
 ### Fase 2: Operação "No Seco" (A partir do Dia 181)
 * **O que acontece:** Todas as ferramentas de Inteligência Artificial para geração de código são **completamente desligadas**.
