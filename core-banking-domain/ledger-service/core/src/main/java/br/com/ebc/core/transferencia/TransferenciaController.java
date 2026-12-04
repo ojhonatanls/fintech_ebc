@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 @RestController("legacyTransferenciaController")
 @RequestMapping("/legacy/transferencias")
 public class TransferenciaController {
@@ -15,7 +17,8 @@ public class TransferenciaController {
     @PostMapping
     public Transacao transferir(
             @RequestBody TransferenciaRequest request,
-            @AuthenticationPrincipal String emailTitular) {
-        return transferenciaService.transferir(request, emailTitular);
+            @AuthenticationPrincipal String emailTitular,
+            @RequestHeader("Idempotency-Key") UUID chaveIdempotencia) {
+        return transferenciaService.transferir(request, emailTitular, chaveIdempotencia);
     }
 }
