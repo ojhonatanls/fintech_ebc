@@ -9,4 +9,8 @@ public class FaturaService {
         // Regra do Bacen: 20% da fatura ou valor fixo
         return totalBill.multiply(new BigDecimal("0.20"));
     }
+
+    public BigDecimal calculateRemainingBalance(BigDecimal totalBill, BigDecimal amountPaid) {
+        return totalBill.subtract(amountPaid).max(BigDecimal.ZERO);
+    }
 }
