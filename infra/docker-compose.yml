@@ -1,16 +1,157 @@
-version: "3.8"
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     container_name: ebc-db
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ebc
-      POSTGRES_PASSWORD: ebc123
-      POSTGRES_DB: ebc_core
+      POSTGRES_USER: ${POSTGRES_USER:-ebc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ebc123}
+      POSTGRES_DB: ${POSTGRES_DB:-ebc_core}
     ports:
-      - "5433:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  core:
+    build:
+      context: ..
+      dockerfile: core-banking-domain/ledger-service/core/Dockerfile
+    container_name: ebc-core
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ebc_core}
+      DB_USERNAME: ${POSTGRES_USER:-ebc}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-ebc123}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no ambiente}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
+    ports:
+      - "${CORE_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: ebc-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  bff-mobile:
+    build:
+      context: ..
+      dockerfile: bff-mobile/Dockerfile
+    container_name: ebc-bff-mobile
+    restart: unless-stopped
+    environment:
+      CORE_API_BASE_URL: http://core:8080
+      BFF_PORT: 8083
+    depends_on:
+      - core
+
+  api-gateway:
+    build:
+      context: ..
+      dockerfile: api-gateway/Dockerfile
+    container_name: ebc-api-gateway
+    restart: unless-stopped
+    environment:
+      GATEWAY_PORT: 8088
+      LEDGER_SERVICE_URI: http://core:8080
+      PIX_SERVICE_URI: http://core:8080
+      CREDIT_SERVICE_URI: http://core:8080
+      BFF_SERVICE_URI: http://bff-mobile:8083
+    ports:
+      - "${GATEWAY_PORT:-8088}:8088"
+    depends_on:
+      - core
+      - bff-mobile
+
+  mailpit:
+    image: axllent/mailpit:v1.20
+    container_name: ebc-mailpit
+    restart: unless-stopped
+    ports:
+      - "${SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_WEB_PORT:-8025}:8025"
+
+  worker-notificacao:
+    build:
+      context: ..
+      dockerfile: worker-notificacao/Dockerfile
+    container_name: ebc-worker-notificacao
+    restart: on-failure
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_CONSUMER_GROUP: ebc-notification-worker
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: no-reply@ebc.local
+      SMTP_AUTH: "false"
+      SMTP_STARTTLS: "false"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  web-app:
+    build:
+      context: ..
+      dockerfile: web-app/Dockerfile
+    container_name: ebc-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:8080"
+    depends_on:
+      - api-gateway
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: ebc-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
 volumes:
   pgdata:
+  kafkadata:
+  redisdata:
