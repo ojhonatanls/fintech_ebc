@@ -1,34 +1,68 @@
 package br.com.ebc.core.interfaces.rest;
 
+import br.com.ebc.core.cliente.Cliente;
+import br.com.ebc.core.cliente.ClienteRepository;
+import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@RestController
+@RestController("consultaTransacaoController")
 @RequestMapping("/transacoes")
 public class TransacaoController {
 
     @Autowired
     private TransacaoService transacaoService;
 
+    @Autowired
+    private ClienteRepository clienteRepository;
+
     @GetMapping("/extrato/{contaId}")
-    public ResponseEntity<Page<Transacao>> extrato(
+    public ResponseEntity<?> extrato(
+            @AuthenticationPrincipal String emailTitular,
             @PathVariable Long contaId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(transacaoService.obterExtratoPaginado(contaId, page, size));
+        Cliente titular = localizarTitular(emailTitular);
+        if (titular == null) {
+            return ResponseEntity.notFound().build();
+        }
+        try {
+            return ResponseEntity.ok(
+                    transacaoService.obterExtratoPaginado(contaId, page, size, titular.getId()));
+        } catch (BusinessException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     @GetMapping("/periodo/{contaId}")
-    public ResponseEntity<List<Transacao>> porPeriodo(
+    public ResponseEntity<?> porPeriodo(
+            @AuthenticationPrincipal String emailTitular,
             @PathVariable Long contaId,
             @RequestParam String inicio,
             @RequestParam String fim) {
-        return ResponseEntity.ok(transacaoService.buscarPorPeriodo(contaId, inicio, fim));
+        Cliente titular = localizarTitular(emailTitular);
+        if (titular == null) {
+            return ResponseEntity.notFound().build();
+        }
+        try {
+            return ResponseEntity.ok(
+                    transacaoService.buscarPorPeriodo(contaId, inicio, fim, titular.getId()));
+        } catch (BusinessException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    private Cliente localizarTitular(String emailTitular) {
+        if (emailTitular == null || emailTitular.isBlank()) {
+            return null;
+        }
+        List<Cliente> titulares = clienteRepository.findByEmailIgnoreCase(emailTitular.trim());
+        return titulares.size() == 1 ? titulares.get(0) : null;
     }
 }
