@@ -1,10 +1,22 @@
 package br.com.ebc.core.notificacao;
 
+import br.com.ebc.core.infrastructure.email.TransferenciaEmailTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 @Service
 public class NotificacaoService {
+
+    private final TransferenciaEmailTemplate transferenciaEmailTemplate;
+
+    public NotificacaoService(TransferenciaEmailTemplate transferenciaEmailTemplate) {
+        this.transferenciaEmailTemplate = transferenciaEmailTemplate;
+    }
+
+    public String prepararEmailConfirmacaoTransferencia(
+            String nomeTitular, String valorFormatado, String contaDestino) {
+        return transferenciaEmailTemplate.renderizar(nomeTitular, valorFormatado, contaDestino);
+    }
 
     @Async
     public void enviarEmail(String destinatario, String assunto, String mensagem) {

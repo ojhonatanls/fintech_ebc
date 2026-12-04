@@ -1,5 +1,6 @@
 package br.com.ebc.core.interfaces.rest;
 
+import br.com.ebc.core.application.usecases.ConsultarExtratoUseCase;
 import br.com.ebc.core.cliente.Cliente;
 import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
@@ -20,6 +21,9 @@ public class TransacaoController {
     private TransacaoService transacaoService;
 
     @Autowired
+    private ConsultarExtratoUseCase consultarExtratoUseCase;
+
+    @Autowired
     private ClienteRepository clienteRepository;
 
     @GetMapping("/extrato/{contaId}")
@@ -28,13 +32,10 @@ public class TransacaoController {
             @PathVariable Long contaId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        Cliente titular = localizarTitular(emailTitular);
-        if (titular == null) {
-            return ResponseEntity.notFound().build();
-        }
         try {
-            return ResponseEntity.ok(
-                    transacaoService.obterExtratoPaginado(contaId, page, size, titular.getId()));
+                return consultarExtratoUseCase.executar(emailTitular, contaId, page, size)
+                        .<ResponseEntity<?>>map(ResponseEntity::ok)
+                        .orElseGet(() -> ResponseEntity.notFound().build());
         } catch (BusinessException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
