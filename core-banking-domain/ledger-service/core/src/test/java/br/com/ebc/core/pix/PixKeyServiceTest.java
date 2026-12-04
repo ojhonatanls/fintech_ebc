@@ -139,6 +139,23 @@ class PixKeyServiceTest {
         assertEquals("dict-owner-31", service.buscarTitularDaChave("(11) 99999-9999"));
     }
 
+    @Test
+    void resolveContaAtivaDaChavePixNormalizada() {
+        PixKey chave = new PixKey();
+        chave.setContaId(31L);
+        when(pixKeyRepository.findByValorAndStatusForUpdate("(11) 99999-9999", PixKey.STATUS_ATIVA))
+                .thenReturn(Optional.empty());
+        when(pixKeyRepository.findByValorAndStatusForUpdate("11999999999", PixKey.STATUS_ATIVA))
+                .thenReturn(Optional.empty());
+        when(pixKeyRepository.findByValorAndStatusForUpdate("+5511999999999", PixKey.STATUS_ATIVA))
+                .thenReturn(Optional.of(chave));
+        Conta conta = conta(31L, 7L, "ATIVA");
+        conta.setNumero("2002");
+        when(contaRepository.findById(31L)).thenReturn(Optional.of(conta));
+
+        assertEquals(conta, service.resolverContaDestino("(11) 99999-9999"));
+    }
+
     private Cliente cliente(Long id) {
         Cliente cliente = new Cliente();
         cliente.setId(id);
