@@ -1,7 +1,7 @@
 package br.com.ebc.core.interfaces.rest;
 
-import br.com.ebc.core.fraud.ml.FraudDetectionModel;
-import br.com.ebc.core.fraud.ml.FraudResult;
+import br.com.ebc.fraud.ml.FraudDetectionModel;
+import br.com.ebc.fraud.ml.FraudResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
