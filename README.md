@@ -15,10 +15,3 @@ No Evolution Bank, acreditamos que o dinheiro deve trabalhar para você, e não 
 **Evolution Bank Corp.** — Evoluindo a maneira como você vê o mundo financeiro.
 
 *Atendimento 24 horas | SAC 0800 561 3219*
-
-## Configuração do core
-
-O serviço core exige `JWT_SECRET` no ambiente de execução. O valor deve ser uma chave
-codificada em Base64 com pelo menos 32 bytes após a decodificação; não há chave padrão
-no repositório. `JWT_EXPIRATION` é opcional e define a validade do token em milissegundos
-(padrão: 86400000). Armazene a chave em um gerenciador de segredos e não a versione.
