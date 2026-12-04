@@ -2,6 +2,7 @@ package br.com.ebc.core.emprestimo;
 
 import br.com.ebc.core.dto.EmprestimoRequest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -16,6 +17,21 @@ public class EmprestimoController {
     @PostMapping
     public Emprestimo solicitar(@RequestBody EmprestimoRequest request) {
         return emprestimoService.solicitar(request);
+    }
+
+    @GetMapping("/{emprestimoId}/parcelas")
+    public List<Parcela> listarParcelas(
+            @PathVariable Long emprestimoId,
+            @AuthenticationPrincipal String email) {
+        return emprestimoService.listarParcelas(emprestimoId, email);
+    }
+
+    @PostMapping("/{emprestimoId}/parcelas/{parcelaId}/pagamento")
+    public PagamentoParcelaResponse pagarParcela(
+            @PathVariable Long emprestimoId,
+            @PathVariable Long parcelaId,
+            @AuthenticationPrincipal String email) {
+        return emprestimoService.pagarParcela(emprestimoId, parcelaId, email);
     }
 
     @GetMapping("/cliente/{clienteId}")
