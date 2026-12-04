@@ -1,8 +1,8 @@
 package br.com.ebc.core.interfaces.rest;
 
-import br.com.ebc.core.pix.engine.PixEngine;
-import br.com.ebc.core.pix.engine.PixRequest;
-import br.com.ebc.core.pix.engine.PixResponse;
+import br.com.ebc.pix.engine.PixEngine;
+import br.com.ebc.pix.engine.PixRequest;
+import br.com.ebc.pix.engine.PixResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
