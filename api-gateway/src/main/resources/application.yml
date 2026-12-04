@@ -9,5 +9,7 @@ ebc:
     bff: ${BFF_SERVICE_URI:http://localhost:8083}
 
 spring:
+  config:
+    import: classpath:config/gateway-routes.yml
   application:
     name: ebc-api-gateway

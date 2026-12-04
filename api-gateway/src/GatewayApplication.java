@@ -5,10 +5,7 @@ import java.util.UUID;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
-import org.springframework.cloud.gateway.route.RouteLocator;
-import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 
@@ -21,29 +18,6 @@ public class GatewayApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(GatewayApplication.class, args);
-    }
-
-    @Bean
-    public RouteLocator customRouteLocator(
-            RouteLocatorBuilder builder,
-            @Value("${ebc.services.ledger}") String ledgerService,
-            @Value("${ebc.services.pix}") String pixService,
-            @Value("${ebc.services.credit}") String creditService,
-            @Value("${ebc.services.bff}") String bffService) {
-        return builder.routes()
-                .route("ledger-service", r -> r.path("/api/ledger/**")
-                        .filters(f -> f.stripPrefix(2))
-                        .uri(ledgerService))
-                .route("pix-service", r -> r.path("/api/pix/**")
-                        .filters(f -> f.stripPrefix(1))
-                        .uri(pixService))
-                .route("credit-service", r -> r.path("/api/credit/**")
-                        .filters(f -> f.stripPrefix(2))
-                        .uri(creditService))
-                .route("mobile-bff", r -> r.path("/api/bff/**")
-                        .filters(f -> f.stripPrefix(1))
-                        .uri(bffService))
-                .build();
     }
 
     @Bean
