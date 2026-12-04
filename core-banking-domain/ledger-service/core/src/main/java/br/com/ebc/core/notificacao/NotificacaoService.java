@@ -16,4 +16,9 @@ public class NotificacaoService {
         }
         System.out.println("Enviando email para " + destinatario + ": " + assunto);
     }
+
+    @Async
+    public void enviarPush(Long clienteId, String mensagem) {
+        System.out.println("Enviando notificacao push para cliente " + clienteId + ": " + mensagem);
+    }
 }
