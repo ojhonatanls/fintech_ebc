@@ -1,4 +1,4 @@
-> **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes.
+> **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes. Para entender a metodologia e como rodar o projeto, acesse **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 # Sobre o Projeto: O Conceito por Trás da Evolution Bank Corp.
 
