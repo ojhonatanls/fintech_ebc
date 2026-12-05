@@ -1,3 +1,5 @@
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24866437.svg)](https://doi.org/10.5281/zenodo.24866437)
+
 # Vagas e Áreas de Colaboração
 
 Você tem uma profissão em TI (ou está estudando para ter uma), chegou ao repositório e não sabe por onde começar? Este guia é para você.
