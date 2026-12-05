@@ -26,9 +26,15 @@ Contribuições devem priorizar qualidade e consistência, não apenas velocidad
 
 ### 1.1 Política de uso de IA generativa
 
-**É proibido o uso de modelos de linguagem (LLMs) e assistentes de IA generativa na produção de contribuições para este projeto.**
+**É proibido o uso de modelos de linguagem (LLMs) e assistentes de IA generativa em contribuições de colaboradores externos e, a partir da Fase 2 (ver [CONCEPT.md](CONCEPT.md)), em qualquer contribuição ao projeto.**
 
 Isso inclui, sem se limitar a, ChatGPT, Claude, Gemini, GitHub Copilot, Cursor, Codeium e ferramentas equivalentes, seja para gerar código, testes, documentação, mensagens de commit ou descrições de Pull Request, integralmente ou em parte.
+
+**Escopo:**
+
+* **Fase 1 (Dias 1 a 50):** o legado do projeto é construído com IA por design, como parte da metodologia *Synthetic Legacy Engineering*, conforme o [CONCEPT.md](CONCEPT.md) e o arquivo `.github/copilot-instructions.md`. Esse código é o "legado sintético" do experimento e não está sujeito a esta proibição.
+* **Colaboradores externos:** a proibição vale desde já, em qualquer fase. Contribuições de terceiros não fazem parte do experimento e devem ser integralmente autorais.
+* **Fase 2 (a partir do Dia 51):** todo o trabalho passa a ser 100% manual, para qualquer colaborador.
 
 Esta política existe porque:
 
