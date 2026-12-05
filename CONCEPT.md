@@ -1,4 +1,4 @@
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24866437.svg)](https://doi.org/10.5281/zenodo.24866437)
+[![DOI](https://zenodo.org/badge/github/1482594293.svg)](https://doi.org/10.5281/zenodo.24866436)
 
 # Sobre o Projeto: O Conceito por Trás da Evolution Bank Corp.
 
