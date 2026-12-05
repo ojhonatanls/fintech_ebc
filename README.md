@@ -1,5 +1,3 @@
-> **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes. Para entender a metodologia e como rodar o projeto, acesse o guia em **[CONTRIBUTING.md](CONTRIBUTING.md)** e **[CONCEPT.md](CONCEPT.md)**.
-
 <div align="center">
 
   <img src="assets/Logo EBC.png" alt="Evolution Bank Corp." width="700">
