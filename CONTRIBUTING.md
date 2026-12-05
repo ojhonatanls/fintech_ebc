@@ -1,3 +1,4 @@
+[![DOI](https://zenodo.org/badge/github/1482594293.svg)](https://zenodo.org/badge/latestdoi/1482594293)
 > **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes. Para entender a metodologia e como rodar o projeto, acesse **[CONCEPT.md](CONCEPT.md)**.
 
 # Contribuindo com a Evolution Bank Corp.
