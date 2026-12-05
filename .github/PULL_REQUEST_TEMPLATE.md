@@ -33,7 +33,7 @@
 
 ## Declaração de autoria (obrigatória)
 
-Conforme a seção 1.1 do [CONTRIBUTING.md](../CONTRIBUTING.md), **o uso de LLMs e assistentes de IA generativa é proibido** neste projeto, e Pull Requests com indícios de código gerado por IA serão rejeitados imediatamente.
+Conforme a seção 1.1 do [CONTRIBUTING.md](../CONTRIBUTING.md), **o uso de LLMs e assistentes de IA generativa é proibido** para colaboradores externos e, a partir da Fase 2, para todos os colaboradores. Pull Requests com indícios de código gerado por IA serão rejeitados imediatamente.
 
 - [ ] Declaro que esta contribuição foi produzida por mim, sem o uso de LLMs ou assistentes de IA generativa (ChatGPT, Claude, Gemini, GitHub Copilot, Cursor, Codeium ou equivalentes), inclusive no código, nos testes, na documentação, nas mensagens de commit e nesta descrição.
 - [ ] Sou capaz de explicar e justificar cada linha alterada neste Pull Request.
