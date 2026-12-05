@@ -24,6 +24,26 @@ Toda contribuição deve respeitar os seguintes princípios:
 
 Contribuições devem priorizar qualidade e consistência, não apenas velocidade de implementação.
 
+### 1.1 Política de uso de IA generativa
+
+**É proibido o uso de modelos de linguagem (LLMs) e assistentes de IA generativa na produção de contribuições para este projeto.**
+
+Isso inclui, sem se limitar a, ChatGPT, Claude, Gemini, GitHub Copilot, Cursor, Codeium e ferramentas equivalentes, seja para gerar código, testes, documentação, mensagens de commit ou descrições de Pull Request, integralmente ou em parte.
+
+Esta política existe porque:
+
+* O projeto é um laboratório de engenharia de software, e o objetivo é que cada colaborador compreenda, domine e consiga defender o que submete.
+* Em um sistema financeiro, código que o autor não entende representa risco à integridade, à segurança e à rastreabilidade das operações.
+* Contribuições geradas por IA podem trazer trechos de origem e licenciamento incertos, incompatíveis com a GPL-2.0.
+
+**Consequências:**
+
+* Pull Requests identificados como gerados ou fortemente assistidos por IA serão **rejeitados imediatamente**, sem revisão de mérito.
+* Sinais como código genérico e desconectado das convenções do módulo, comentários excessivamente didáticos ou redundantes, tratamento de erros superficial, testes que apenas repetem a implementação, descrições de PR padronizadas e incapacidade de explicar as decisões tomadas são considerados indícios de uso de IA.
+* Reincidência poderá resultar no bloqueio do colaborador no repositório.
+
+Ao abrir um Pull Request, o autor declara que o conteúdo foi produzido por ele mesmo e que ele é capaz de explicar e justificar cada linha alterada.
+
 ---
 
 ## 2. Ferramentas e ambiente de desenvolvimento
@@ -380,6 +400,7 @@ O Pull Request deve conter:
 * Testes executados.
 * Possíveis impactos em integrações.
 * Evidências adicionais, quando aplicável.
+* Declaração de que a contribuição foi produzida pelo autor, sem uso de LLMs ou assistentes de IA generativa (ver seção 1.1).
 
 ---
 
@@ -394,6 +415,7 @@ As contribuições serão avaliadas considerando:
 * Cobertura de testes.
 * Compatibilidade com os componentes existentes.
 * Impacto na manutenção e evolução do projeto.
+* Autoria e domínio do código pelo contribuidor, conforme a política da seção 1.1.
 
 A aprovação de um Pull Request não deve ser considerada automática após seu envio.
 
