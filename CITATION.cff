@@ -7,13 +7,11 @@ authors:
     affiliation: "Universidade Tecnológica Federal do Paraná (UTFPR)"
     orcid: "https://orcid.org/0009-0001-8416-5384" 
 title: "Synthetic Legacy Engineering (SLE): Evolution Bank Corp. Software Engineering Laboratory"
-version: 1.0.0
+version: 0.1.1
 date-released: 2026-12-03
 url: "https://github.com/ojhonatanls/fintech_ebc"
 repository-code: "https://github.com/ojhonatanls/fintech_ebc"
-license:
-  - GPL-2.0
-  - CC-BY-4.0
+license: GPL-2.0
 keywords:
   - synthetic-legacy-engineering
   - software-engineering-laboratory
