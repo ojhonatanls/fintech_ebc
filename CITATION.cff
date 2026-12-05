@@ -5,14 +5,14 @@ authors:
     given-names: "Jhonatan Lucas"
     alias: "ojhonatanls"
     affiliation: "Universidade Tecnológica Federal do Paraná (UTFPR)"
-    orcid: "https://orcid.org/0009-0001-8416-5384" 
+    orcid: "https://orcid.org/0009-0001-8416-5384"
 title: "Synthetic Legacy Engineering (SLE): Evolution Bank Corp. Software Engineering Laboratory"
 version: 0.1.1
 doi: 10.5281/zenodo.24866437
 date-released: 2026-12-03
 url: "https://github.com/ojhonatanls/fintech_ebc"
 repository-code: "https://github.com/ojhonatanls/fintech_ebc"
-license: GPL-2.0
+license: GPL-2.0-only
 keywords:
   - synthetic-legacy-engineering
   - software-engineering-laboratory
