@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this methodology or software laboratory, please cite it as below."
+authors:
+  - family-names: "Lucas Santos"
+    given-names: "Jhonatan"
+    alias: "ojhonatanls"
+    affiliation: "Universidade Tecnológica Federal do Paraná (UTFPR)"
+    # orcid: "https://orcid.org/0000-0000-0000-0000" 
+title: "Synthetic Legacy Engineering (SLE): Evolution Bank Corp. Software Engineering Laboratory"
+version: 1.0.0
+date-released: 2026-12-03
+url: "https://github.com/ojhonatanls/fintech_ebc"
+repository-code: "https://github.com/ojhonatanls/fintech_ebc"
+license:
+  - GPL-2.0
+  - CC-BY-4.0
+keywords:
+  - synthetic-legacy-engineering
+  - software-engineering-laboratory
+  - legacy-code
+  - software-maintenance
+  - software-engineering-education
