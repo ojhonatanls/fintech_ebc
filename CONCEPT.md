@@ -1,3 +1,5 @@
+> **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes.
+
 # Sobre o Projeto: O Conceito por Trás da Evolution Bank Corp.
 
 > **Aviso rápido:** A **Evolution Bank Corp.** é uma instituição financeira fictícia. Este repositório não oferece serviços bancários reais; trata-se de um **laboratório prático de Engenharia de Software**.
