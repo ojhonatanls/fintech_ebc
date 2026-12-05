@@ -33,9 +33,9 @@ Isso inclui, sem se limitar a, ChatGPT, Claude, Gemini, GitHub Copilot, Cursor, 
 
 **Escopo:**
 
-* **Fase 1 (Dias 1 a 50):** o legado do projeto é construído com IA por design, como parte da metodologia *Synthetic Legacy Engineering*, conforme o [CONCEPT.md](CONCEPT.md) e o arquivo `.github/copilot-instructions.md`. Esse código é o "legado sintético" do experimento e não está sujeito a esta proibição.
+* **Fase 1 (Dias 1 a 180):** o legado do projeto é construído com IA por design, como parte da metodologia *Synthetic Legacy Engineering*, conforme o [CONCEPT.md](CONCEPT.md) e o arquivo `.github/copilot-instructions.md`. Esse código é o "legado sintético" do experimento e não está sujeito a esta proibição.
 * **Colaboradores externos:** a proibição vale desde já, em qualquer fase. Contribuições de terceiros não fazem parte do experimento e devem ser integralmente autorais.
-* **Fase 2 (a partir do Dia 51):** todo o trabalho passa a ser 100% manual, para qualquer colaborador.
+* **Fase 2 (a partir do Dia 181):** todo o trabalho passa a ser 100% manual, para qualquer colaborador.
 
 Esta política existe porque:
 
