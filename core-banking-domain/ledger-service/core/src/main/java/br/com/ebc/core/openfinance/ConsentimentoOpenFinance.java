@@ -8,6 +8,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 @Entity
@@ -85,6 +87,19 @@ public class ConsentimentoOpenFinance {
 
     public void setEscopos(String escopos) {
         this.escopos = escopos;
+    }
+
+    public List<String> listarEscopos() {
+        if (escopos == null || escopos.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(escopos.split(","))
+                .filter(escopo -> !escopo.isBlank())
+                .toList();
+    }
+
+    public boolean possuiEscopo(EscopoOpenFinance escopo) {
+        return escopo != null && listarEscopos().contains(escopo.codigo());
     }
 
     public String getStatus() {
