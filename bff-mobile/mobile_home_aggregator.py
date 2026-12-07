@@ -18,6 +18,11 @@ class HomeDataSource(Protocol):
         ...
 
 
+class RiskAssessmentSource(Protocol):
+    def get_latest_risk_assessment(self, customer_id: str) -> object:
+        ...
+
+
 @dataclass(frozen=True)
 class HomeSection:
     status: str
@@ -57,6 +62,8 @@ class MobileHomeAggregator:
         source: HomeDataSource,
         timeout_seconds: float = 1.5,
         max_workers: int = 3,
+        *,
+        risk_source: RiskAssessmentSource | None = None,
     ):
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -65,6 +72,7 @@ class MobileHomeAggregator:
         self._source = source
         self._timeout_seconds = timeout_seconds
         self._max_workers = max_workers
+        self._risk_source = risk_source
 
     def aggregate(self, customer_id: str) -> MobileHome:
         if not isinstance(customer_id, str) or not customer_id.strip():
@@ -75,6 +83,10 @@ class MobileHomeAggregator:
             "openInvoice": lambda: self._source.get_open_invoice(customer_id),
             "pixLimit": lambda: self._source.get_pix_limit(customer_id),
         }
+        if self._risk_source is not None:
+            requests["riskAssessment"] = (
+                lambda: self._risk_source.get_latest_risk_assessment(customer_id)
+            )
         results: dict[str, HomeSection] = {}
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             futures = {
@@ -121,6 +133,29 @@ class MobileHomeAggregator:
                 "dueDate": due_date,
                 "status": self._text(payload.get("status", "OPEN"), "invoice status"),
             }, None)
+        if section == "riskAssessment":
+            decision = payload.get("decision")
+            if decision not in {"APPROVE", "REVIEW", "DECLINE"}:
+                raise ValueError("risk decision is unsupported")
+            score = payload.get("score")
+            if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 1000:
+                raise ValueError("risk score must be an integer between zero and one thousand")
+            reason = self._text(payload.get("reason"), "risk reason")
+            factors = self._text_list(payload.get("factors"), "risk factors")
+            alert_types = self._text_list(payload.get("alertTypes"), "risk alert types")
+            requires_review = payload.get("requiresManualReview")
+            if not isinstance(requires_review, bool):
+                raise ValueError("risk manual review flag must be boolean")
+            if requires_review != (decision == "REVIEW"):
+                raise ValueError("risk decision and manual review flag do not match")
+            return HomeSection("available", {
+                "decision": decision,
+                "score": score,
+                "reason": reason,
+                "factors": factors,
+                "alertTypes": alert_types,
+                "requiresManualReview": requires_review,
+            }, None)
         return HomeSection("available", {
             "available": self._money(payload.get("available"), "available pix limit"),
             "dailyRemaining": self._money(payload.get("dailyRemaining"), "daily pix remaining"),
@@ -147,6 +182,14 @@ class MobileHomeAggregator:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} must be a non-empty string")
         return value.strip()
+
+    def _text_list(self, value: object, field: str) -> list[str]:
+        if not isinstance(value, list):
+            raise ValueError(f"{field} must be a list")
+        return [
+            self._text(item, field)
+            for item in value
+        ]
 
     def _now(self) -> str:
         from datetime import datetime, timezone
