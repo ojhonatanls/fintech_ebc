@@ -1,10 +1,13 @@
 import copy
 import hashlib
 import json
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
 from mobile_home_aggregator import MobileHomeAggregator
+from mobile_home_aggregator import HomeAggregationMetrics, HomeSection
 from sdui_audience_engine import (
     AudienceCondition,
     AudienceContext,
@@ -811,6 +814,436 @@ class BffMobileTest(unittest.TestCase):
             component["id"] for component in payload["components"]
         ])
         self.assertEqual("pix", payload["components"][1]["properties"]["destination"]["screen"])
+
+
+class HomeAggregationResilienceTest(unittest.TestCase):
+    def test_timeout_returns_without_waiting_for_blocked_upstreams(self):
+        class BlockingSource(HomeSource):
+            def __init__(self):
+                self.release = threading.Event()
+                self.started = threading.Event()
+                self.started_count = 0
+                self.lock = threading.Lock()
+
+            def _wait(self):
+                with self.lock:
+                    self.started_count += 1
+                    if self.started_count == 3:
+                        self.started.set()
+                self.release.wait(timeout=3)
+
+            def get_balance(self, customer_id):
+                self._wait()
+                return super().get_balance(customer_id)
+
+            def get_open_invoice(self, customer_id):
+                self._wait()
+                return super().get_open_invoice(customer_id)
+
+            def get_pix_limit(self, customer_id):
+                self._wait()
+                return super().get_pix_limit(customer_id)
+
+        source = BlockingSource()
+        metrics = HomeAggregationMetrics()
+        aggregator = MobileHomeAggregator(
+            source,
+            timeout_seconds=0.02,
+            max_workers=3,
+            metrics=metrics,
+        )
+        result = []
+        failures = []
+        finished = threading.Event()
+
+        def aggregate():
+            try:
+                result.append(aggregator.aggregate("customer-timeout"))
+            except Exception as error:
+                failures.append(error)
+            finally:
+                finished.set()
+
+        thread = threading.Thread(target=aggregate)
+        thread.start()
+        try:
+            self.assertTrue(source.started.wait(timeout=1))
+            self.assertTrue(
+                finished.wait(timeout=0.5),
+                "aggregate must return at its deadline while sources remain blocked",
+            )
+        finally:
+            source.release.set()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([], failures)
+        self.assertEqual(1, len(result))
+        home = result[0]
+        self.assertTrue(home.partial)
+        self.assertEqual(
+            {"UPSTREAM_TIMEOUT"},
+            {section.error_code for section in home.sections.values()},
+        )
+        self.assertEqual(3, metrics.snapshot().total.request_count)
+        self.assertEqual(3, metrics.snapshot().total.timeout_count)
+
+    def test_timeout_preserves_fast_sections_and_times_out_only_slow_section(self):
+        class SlowInvoiceSource(HomeSource):
+            def __init__(self):
+                self.release = threading.Event()
+                self.started = threading.Event()
+
+            def get_open_invoice(self, customer_id):
+                self.started.set()
+                self.release.wait(timeout=3)
+                return super().get_open_invoice(customer_id)
+
+        source = SlowInvoiceSource()
+        metrics = HomeAggregationMetrics()
+        aggregator = MobileHomeAggregator(
+            source,
+            timeout_seconds=0.02,
+            max_workers=3,
+            metrics=metrics,
+        )
+        result = []
+        finished = threading.Event()
+
+        def aggregate():
+            result.append(aggregator.aggregate("customer-partial-timeout"))
+            finished.set()
+
+        thread = threading.Thread(target=aggregate)
+        thread.start()
+        try:
+            self.assertTrue(source.started.wait(timeout=1))
+            self.assertTrue(finished.wait(timeout=0.5))
+        finally:
+            source.release.set()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual("available", result[0].sections["balance"].status)
+        self.assertEqual("UPSTREAM_TIMEOUT", result[0].sections["openInvoice"].error_code)
+        self.assertEqual("available", result[0].sections["pixLimit"].status)
+        snapshot = metrics.snapshot()
+        self.assertEqual(3, snapshot.total.request_count)
+        self.assertEqual(2, snapshot.total.available_count)
+        self.assertEqual(1, snapshot.total.timeout_count)
+        self.assertEqual(1, snapshot.section("openInvoice").timeout_count)
+
+    def test_timeout_cancels_upstream_calls_that_have_not_started(self):
+        class SerializedBlockingSource(HomeSource):
+            def __init__(self):
+                self.release = threading.Event()
+                self.started = threading.Event()
+                self.queued_started = threading.Event()
+                self.calls = []
+                self.lock = threading.Lock()
+
+            def get_balance(self, customer_id):
+                with self.lock:
+                    self.calls.append("balance")
+                self.started.set()
+                self.release.wait(timeout=3)
+                return super().get_balance(customer_id)
+
+            def get_open_invoice(self, customer_id):
+                self.queued_started.set()
+                with self.lock:
+                    self.calls.append("openInvoice")
+                return super().get_open_invoice(customer_id)
+
+            def get_pix_limit(self, customer_id):
+                self.queued_started.set()
+                with self.lock:
+                    self.calls.append("pixLimit")
+                return super().get_pix_limit(customer_id)
+
+        source = SerializedBlockingSource()
+        aggregator = MobileHomeAggregator(
+            source,
+            timeout_seconds=0.02,
+            max_workers=1,
+        )
+        finished = threading.Event()
+        result = []
+
+        def aggregate():
+            result.append(aggregator.aggregate("customer-queued-timeout"))
+            finished.set()
+
+        thread = threading.Thread(target=aggregate)
+        thread.start()
+        try:
+            self.assertTrue(source.started.wait(timeout=1))
+            self.assertTrue(finished.wait(timeout=0.5))
+        finally:
+            source.release.set()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(source.queued_started.wait(timeout=0.1))
+        self.assertEqual(["balance"], source.calls)
+        self.assertEqual(
+            {"UPSTREAM_TIMEOUT"},
+            {section.error_code for section in result[0].sections.values()},
+        )
+
+    def test_records_success_empty_upstream_error_and_timeout_categories(self):
+        class FailingHomeSource(HomeSource):
+            def get_balance(self, customer_id):
+                raise RuntimeError("sensitive source detail")
+
+        metrics = HomeAggregationMetrics()
+        aggregator = MobileHomeAggregator(
+            FailingHomeSource(),
+            pix_refund_source=PixRefundSource(None),
+            metrics=metrics,
+        )
+
+        home = aggregator.aggregate("customer-observed")
+        snapshot = aggregator.metrics_snapshot()
+
+        self.assertEqual("UPSTREAM_ERROR", home.sections["balance"].error_code)
+        self.assertEqual("available", home.sections["openInvoice"].status)
+        self.assertEqual("UPSTREAM_EMPTY", home.sections["pixRefunds"].error_code)
+        self.assertEqual(4, snapshot.total.request_count)
+        self.assertEqual(2, snapshot.total.available_count)
+        self.assertEqual(2, snapshot.total.unavailable_count)
+        self.assertEqual(1, snapshot.total.empty_count)
+        self.assertEqual(1, snapshot.total.error_count)
+        encoded = json.dumps(snapshot.as_dict(), sort_keys=True)
+        self.assertNotIn("customer-observed", encoded)
+        self.assertNotIn("sensitive source detail", encoded)
+
+    def test_metrics_snapshot_counts_section_outcomes_and_duration(self):
+        metrics = HomeAggregationMetrics()
+        metrics.record(
+            "balance",
+            HomeSection("available", {"amount": "5.00"}, None),
+            1_000_000,
+        )
+        metrics.record(
+            "balance",
+            HomeSection("unavailable", None, "UPSTREAM_TIMEOUT"),
+            3_000_000,
+        )
+        metrics.record(
+            "balance",
+            HomeSection("unavailable", None, "UPSTREAM_EMPTY"),
+            2_000_000,
+        )
+        metrics.record(
+            "riskAssessment",
+            HomeSection("unavailable", None, "UPSTREAM_ERROR"),
+            4_000_000,
+        )
+
+        snapshot = metrics.snapshot()
+        balance = snapshot.section("balance")
+
+        self.assertEqual(4, snapshot.total.request_count)
+        self.assertEqual(1, snapshot.total.available_count)
+        self.assertEqual(3, snapshot.total.unavailable_count)
+        self.assertEqual(1, snapshot.total.timeout_count)
+        self.assertEqual(1, snapshot.total.empty_count)
+        self.assertEqual(1, snapshot.total.error_count)
+        self.assertEqual(3, balance.request_count)
+        self.assertEqual(6_000_000, balance.total_duration_ns)
+        self.assertEqual(2.0, balance.average_duration_ms)
+        self.assertEqual(10_000_000, snapshot.total.total_duration_ns)
+
+    def test_metrics_snapshot_is_immutable_and_detached_from_future_records(self):
+        metrics = HomeAggregationMetrics()
+        available = HomeSection("available", {}, None)
+        metrics.record("balance", available, 5)
+        first = metrics.snapshot()
+        metrics.record("balance", available, 7)
+        second = metrics.snapshot()
+
+        self.assertEqual(1, first.total.request_count)
+        self.assertEqual(1, first.section("balance").request_count)
+        self.assertEqual(2, second.total.request_count)
+        self.assertEqual(
+            ("balance",),
+            tuple(name for name, _ in first.sections),
+        )
+        with self.assertRaises(AttributeError):
+            first.total.request_count = 99
+        self.assertEqual(1, first.as_dict()["total"]["requestCount"])
+
+    def test_unknown_metric_section_returns_empty_snapshot(self):
+        snapshot = HomeAggregationMetrics().snapshot()
+
+        missing = snapshot.section("not-collected")
+
+        self.assertEqual(0, missing.request_count)
+        self.assertEqual(0, missing.available_count)
+        self.assertEqual(0, missing.unavailable_count)
+        self.assertEqual(0, missing.timeout_count)
+        self.assertEqual(0, missing.empty_count)
+        self.assertEqual(0, missing.error_count)
+        self.assertEqual(0.0, missing.average_duration_ms)
+
+    def test_metrics_bound_section_cardinality_and_count_overflow(self):
+        maximum = 4
+        request_count = 1000
+        metrics = HomeAggregationMetrics(maximum_section_entries=maximum)
+        section = HomeSection("available", {}, None)
+
+        for index in range(request_count):
+            metrics.record(f"dynamic-{index}", section, index)
+
+        snapshot = metrics.snapshot()
+        self.assertEqual(request_count, snapshot.total.request_count)
+        self.assertEqual(maximum, snapshot.maximum_section_entries)
+        self.assertEqual(maximum + 1, len(snapshot.sections))
+        self.assertEqual(
+            request_count - maximum,
+            snapshot.section("_overflow").request_count,
+        )
+        self.assertLessEqual(len(snapshot.sections), maximum + 1)
+
+    def test_metrics_remain_exact_under_parallel_section_updates(self):
+        metrics = HomeAggregationMetrics(maximum_section_entries=8)
+        section_names = ("balance", "openInvoice", "pixLimit", "riskAssessment")
+        request_count = 20_000
+
+        def record(index):
+            name = section_names[index % len(section_names)]
+            section = (
+                HomeSection("available", {}, None)
+                if index % 5
+                else HomeSection("unavailable", None, "UPSTREAM_TIMEOUT")
+            )
+            metrics.record(name, section, index % 1_000)
+
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            tuple(executor.map(record, range(request_count)))
+
+        snapshot = metrics.snapshot()
+        self.assertEqual(request_count, snapshot.total.request_count)
+        self.assertEqual(request_count, sum(
+            section.request_count
+            for _, section in snapshot.sections
+        ))
+        self.assertEqual(
+            request_count // 5,
+            snapshot.total.timeout_count,
+        )
+        self.assertEqual(
+            request_count - request_count // 5,
+            snapshot.total.available_count,
+        )
+        self.assertEqual(4, len(snapshot.sections))
+
+    def test_concurrent_aggregations_share_metrics_without_losing_sections(self):
+        metrics = HomeAggregationMetrics()
+        aggregator = MobileHomeAggregator(
+            HomeSource(),
+            max_workers=3,
+            metrics=metrics,
+        )
+        customers = tuple(f"customer-{index}" for index in range(24))
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            homes = tuple(executor.map(aggregator.aggregate, customers))
+
+        snapshot = aggregator.metrics_snapshot()
+        self.assertEqual(24, len(homes))
+        self.assertEqual(72, snapshot.total.request_count)
+        self.assertEqual(72, snapshot.total.available_count)
+        self.assertEqual(0, snapshot.total.unavailable_count)
+        self.assertEqual(24, snapshot.section("balance").request_count)
+        self.assertEqual(24, snapshot.section("openInvoice").request_count)
+        self.assertEqual(24, snapshot.section("pixLimit").request_count)
+
+    def test_metrics_validate_section_inputs_and_duration(self):
+        metrics = HomeAggregationMetrics()
+        available = HomeSection("available", {}, None)
+        invalid_records = (
+            (None, available, 1, (TypeError, ValueError)),
+            ("", available, 1, ValueError),
+            ("x" * 65, available, 1, ValueError),
+            ("balance", object(), 1, TypeError),
+            ("balance", HomeSection("unknown", None, None), 1, ValueError),
+            ("balance", available, True, ValueError),
+            ("balance", available, -1, ValueError),
+            ("balance", available, 1.5, ValueError),
+        )
+
+        for name, section, duration, error_type in invalid_records:
+            with self.subTest(name=name, section=section, duration=duration):
+                with self.assertRaises(error_type):
+                    metrics.record(name, section, duration)
+        self.assertEqual(0, metrics.snapshot().total.request_count)
+
+    def test_metrics_reject_invalid_cardinality_configuration(self):
+        for value in (0, -1, True, 1.5, "4"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    HomeAggregationMetrics(maximum_section_entries=value)
+
+    def test_aggregator_rejects_non_finite_timeout_and_invalid_worker_counts(self):
+        invalid_timeouts = (
+            0,
+            -0.1,
+            float("nan"),
+            float("inf"),
+            True,
+            "0.5",
+            10**1000,
+        )
+        for timeout in invalid_timeouts:
+            with self.subTest(timeout=timeout):
+                with self.assertRaises(ValueError):
+                    MobileHomeAggregator(HomeSource(), timeout_seconds=timeout)
+        for workers in (0, -1, True, 1.5):
+            with self.subTest(workers=workers):
+                with self.assertRaises(ValueError):
+                    MobileHomeAggregator(HomeSource(), max_workers=workers)
+
+    def test_aggregator_rejects_metrics_of_an_unrelated_type(self):
+        with self.assertRaisesRegex(TypeError, "HomeAggregationMetrics"):
+            MobileHomeAggregator(HomeSource(), metrics={})
+
+    def test_aggregation_without_optional_sources_tracks_only_three_sections(self):
+        metrics = HomeAggregationMetrics()
+
+        home = MobileHomeAggregator(HomeSource(), metrics=metrics).aggregate(
+            "customer-basic"
+        )
+
+        snapshot = metrics.snapshot()
+        self.assertEqual(
+            {"balance", "openInvoice", "pixLimit"},
+            {name for name, _ in snapshot.sections},
+        )
+        self.assertEqual(3, snapshot.total.request_count)
+        self.assertTrue(all(
+            snapshot.section(name).request_count == 1
+            for name, _ in snapshot.sections
+        ))
+        self.assertEqual("customer-basic", home.customer_id)
+
+    def test_failed_aggregation_records_each_upstream_without_payload_values(self):
+        class PrivateFailureSource(HomeSource):
+            def get_balance(self, customer_id):
+                raise RuntimeError("account=123456789")
+
+        metrics = HomeAggregationMetrics()
+        home = MobileHomeAggregator(
+            PrivateFailureSource(),
+            metrics=metrics,
+        ).aggregate("customer-private")
+        exported = json.dumps(metrics.snapshot().as_dict())
+
+        self.assertEqual("UPSTREAM_ERROR", home.sections["balance"].error_code)
+        self.assertEqual(1, metrics.snapshot().section("balance").error_count)
+        self.assertNotIn("customer-private", exported)
+        self.assertNotIn("123456789", exported)
 
 
 if __name__ == "__main__":
