@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class OpenFinanceService {
@@ -27,6 +28,19 @@ public class OpenFinanceService {
 
     @Transactional
     public ConsentimentoOpenFinance criarConsentimento(Long clienteId, String email, String instituicaoDestino) {
+        return criarConsentimento(
+                clienteId,
+                email,
+                instituicaoDestino,
+                List.of(ConsentimentoOpenFinance.ESCOPO_CONTAS_BASICO));
+    }
+
+    @Transactional
+    public ConsentimentoOpenFinance criarConsentimento(
+            Long clienteId,
+            String email,
+            String instituicaoDestino,
+            List<String> escoposSolicitados) {
         validarTitular(clienteId, email);
 
         if (instituicaoDestino == null || instituicaoDestino.isBlank()) {
@@ -36,6 +50,13 @@ public class OpenFinanceService {
         String instituicaoNormalizada = instituicaoDestino.trim();
         if (instituicaoNormalizada.length() > 120) {
             throw new BusinessException("Instituicao de destino excede o limite permitido");
+        }
+        List<EscopoOpenFinance> escopos = EscopoOpenFinance.normalizar(escoposSolicitados);
+        String escoposPersistidos = escopos.stream()
+                .map(EscopoOpenFinance::codigo)
+                .collect(Collectors.joining(","));
+        if (escoposPersistidos.length() > 500) {
+            throw new BusinessException("Escopos Open Finance excedem o limite permitido");
         }
 
         LocalDateTime agora = LocalDateTime.now();
@@ -53,11 +74,39 @@ public class OpenFinanceService {
         consentimento.setConsentimentoId(UUID.randomUUID());
         consentimento.setClienteId(clienteId);
         consentimento.setInstituicaoDestino(instituicaoNormalizada);
-        consentimento.setEscopos(ConsentimentoOpenFinance.ESCOPO_CONTAS_BASICO);
+        consentimento.setEscopos(escoposPersistidos);
         consentimento.setStatus(ConsentimentoOpenFinance.STATUS_ATIVO);
         consentimento.setDataSolicitacao(agora);
         consentimento.setDataExpiracao(agora.plusDays(VIGENCIA_CONSENTIMENTO_DIAS));
         return consentimentoRepository.save(consentimento);
+    }
+
+    public ConsentimentoOpenFinance autorizarAcesso(
+            Long clienteId,
+            String email,
+            UUID consentimentoId,
+            String escopoSolicitado) {
+        validarTitular(clienteId, email);
+        EscopoOpenFinance escopo = EscopoOpenFinance.interpretar(escopoSolicitado);
+        ConsentimentoOpenFinance consentimento = consentimentoRepository
+                .findByClienteIdAndConsentimentoId(clienteId, consentimentoId)
+                .orElseThrow(() -> new BusinessException("Consentimento nao encontrado"));
+
+        if (!ConsentimentoOpenFinance.STATUS_ATIVO.equals(consentimento.getStatus())) {
+            throw new BusinessException("Consentimento nao esta ativo");
+        }
+
+        LocalDateTime agora = LocalDateTime.now();
+        if (!consentimento.getDataExpiracao().isAfter(agora)) {
+            consentimento.setStatus(ConsentimentoOpenFinance.STATUS_EXPIRADO);
+            consentimentoRepository.save(consentimento);
+            throw new BusinessException("Consentimento expirado");
+        }
+
+        if (!consentimento.possuiEscopo(escopo)) {
+            throw new BusinessException("Consentimento nao autoriza o escopo solicitado");
+        }
+        return consentimento;
     }
 
     @Transactional
