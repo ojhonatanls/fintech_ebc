@@ -65,6 +65,30 @@ class TenantShardRouterTest(unittest.TestCase):
         self.assertEqual("shard-b", router.assignments()["tenant-842"])
         self.assertEqual([target.connection], pool.released)
 
+    def test_release_failure_does_not_release_unhealthy_connection_twice(self):
+        class ReleaseFailurePool(FakeConnectionPool):
+            def __init__(self):
+                super().__init__()
+                self.release_calls = 0
+
+            def healthy(self, connection):
+                return False
+
+            def release(self, connection):
+                self.release_calls += 1
+                raise RuntimeError("pool release failed")
+
+        ring = ConsistentHashRing(replicas=16)
+        ring.add_node("shard-a", "db-a.internal:5432")
+        pool = ReleaseFailurePool()
+        tenant = Tenant("tenant-release", "ledger-release", "shard-a")
+        router = TenantShardRouter(ring, pool, lambda tenant_id: tenant)
+
+        with self.assertRaisesRegex(RuntimeError, "pool release failed"):
+            router.route("tenant-release")
+
+        self.assertEqual(1, pool.release_calls)
+
 
 class WeightedTopologyTest(unittest.TestCase):
     def ring(self):
