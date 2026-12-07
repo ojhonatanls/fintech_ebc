@@ -25,6 +25,14 @@ class HomeSource:
         }
 
 
+class RiskSource:
+    def __init__(self, assessment):
+        self.assessment = assessment
+
+    def get_latest_risk_assessment(self, customer_id):
+        return self.assessment
+
+
 class BffMobileTest(unittest.TestCase):
     def test_aggregates_home_balance_invoice_and_pix_limit(self):
         home = MobileHomeAggregator(HomeSource()).aggregate(" customer-77 ")
@@ -34,6 +42,47 @@ class BffMobileTest(unittest.TestCase):
         self.assertEqual("1520.50", home.sections["balance"].data["amount"])
         self.assertEqual("invoice-840", home.sections["openInvoice"].data["invoiceId"])
         self.assertEqual("1800.00", home.sections["pixLimit"].data["dailyRemaining"])
+
+    def test_includes_risk_domain_assessment_in_mobile_home(self):
+        source = RiskSource({
+            "transactionId": "PIX-9001",
+            "decision": "REVIEW",
+            "score": 420,
+            "reason": "AML_ALERT",
+            "factors": ["AML_SUSPICIOUS_STRUCTURING"],
+            "alertTypes": ["SUSPICIOUS_STRUCTURING"],
+            "requiresManualReview": True,
+        })
+
+        home = MobileHomeAggregator(HomeSource(), risk_source=source).aggregate(
+            "customer-77"
+        )
+
+        self.assertFalse(home.partial)
+        risk = home.sections["riskAssessment"].data
+        self.assertEqual("REVIEW", risk["decision"])
+        self.assertEqual(420, risk["score"])
+        self.assertEqual(["SUSPICIOUS_STRUCTURING"], risk["alertTypes"])
+        self.assertTrue(risk["requiresManualReview"])
+        self.assertNotIn("transactionId", risk)
+
+    def test_marks_inconsistent_risk_contract_unavailable(self):
+        source = RiskSource({
+            "decision": "REVIEW",
+            "score": 420,
+            "reason": "AML_ALERT",
+            "factors": [],
+            "alertTypes": [],
+            "requiresManualReview": False,
+        })
+
+        home = MobileHomeAggregator(HomeSource(), risk_source=source).aggregate(
+            "customer-77"
+        )
+
+        self.assertTrue(home.partial)
+        self.assertEqual("unavailable", home.sections["riskAssessment"].status)
+        self.assertEqual("UPSTREAM_ERROR", home.sections["riskAssessment"].error_code)
 
     def test_builds_version_aware_sdui_payload_with_enabled_flags(self):
         builder = SduiPayloadBuilder()
