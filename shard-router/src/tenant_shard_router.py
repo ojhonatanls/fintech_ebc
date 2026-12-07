@@ -39,6 +39,13 @@ class RebalanceMove:
     target_address: str
 
 
+@dataclass(frozen=True)
+class TenantRouteDecision:
+    tenant_id: str
+    shard_id: str
+    topology_generation: int
+
+
 class TenantShardRouter:
     def __init__(
         self,
@@ -54,12 +61,8 @@ class TenantShardRouter:
 
     def route(self, tenant_id: str) -> ShardTarget:
         tenant_key = self._required_text(tenant_id, "tenant_id")
-        tenant = self._tenant_resolver(tenant_key)
-        if tenant is None:
-            raise LookupError(f"tenant {tenant_key} was not found")
-        if tenant.tenant_id != tenant_key:
-            raise ValueError("tenant resolver returned a mismatched tenant")
-        shard_key = self._required_text(tenant.shard_key, "shard_key")
+        tenant = self._resolve_tenant(tenant_key)
+        shard_key = tenant.shard_key
 
         candidates = self._ordered_candidates(shard_key, tenant.preferred_shard)
         failures = []
@@ -84,6 +87,24 @@ class TenantShardRouter:
         raise ConnectionError(
             f"no healthy shard is available for tenant {tenant_key}; "
             f"attempted {', '.join(failures)}"
+        )
+
+    def preview_route(self, tenant_id: str) -> TenantRouteDecision:
+        tenant_key = self._required_text(tenant_id, "tenant_id")
+        tenant = self._resolve_tenant(tenant_key)
+        preferred = (
+            None
+            if tenant.preferred_shard is None
+            else self._required_text(tenant.preferred_shard, "preferred_shard")
+        )
+        node, generation = self._ring.locate_preferred(
+            tenant.shard_key,
+            preferred,
+        )
+        return TenantRouteDecision(
+            tenant_key,
+            node.node_id,
+            generation,
         )
 
     def release(self, target: ShardTarget) -> None:
@@ -139,6 +160,20 @@ class TenantShardRouter:
 
     def _node_by_id(self, node_id: str) -> RingNode | None:
         return next((node for node in self._ring.snapshot() if node.node_id == node_id), None)
+
+    def _resolve_tenant(self, tenant_id: str) -> Tenant:
+        tenant = self._tenant_resolver(tenant_id)
+        if tenant is None:
+            raise LookupError(f"tenant {tenant_id} was not found")
+        if tenant.tenant_id != tenant_id:
+            raise ValueError("tenant resolver returned a mismatched tenant")
+        return Tenant(
+            tenant_id,
+            self._required_text(tenant.shard_key, "shard_key"),
+            None
+            if tenant.preferred_shard is None
+            else self._required_text(tenant.preferred_shard, "preferred_shard"),
+        )
 
     def _required_text(self, value: str | None, field: str) -> str:
         if not isinstance(value, str) or not value.strip():
