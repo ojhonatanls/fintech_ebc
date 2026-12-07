@@ -70,13 +70,18 @@ class TenantShardRouter:
             connection = None
             try:
                 connection = self._connection_pool.acquire(node.address, tenant_key)
-                if not self._connection_pool.healthy(connection):
-                    self._connection_pool.release(connection)
-                    failures.append(node.node_id)
-                    continue
             except Exception:
-                if connection is not None:
-                    self._connection_pool.release(connection)
+                failures.append(node.node_id)
+                continue
+
+            try:
+                healthy = self._connection_pool.healthy(connection)
+            except Exception:
+                self._connection_pool.release(connection)
+                failures.append(node.node_id)
+                continue
+            if not healthy:
+                self._connection_pool.release(connection)
                 failures.append(node.node_id)
                 continue
 
