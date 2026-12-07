@@ -5,10 +5,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ebc}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ebc123}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ambiente}
       POSTGRES_DB: ${POSTGRES_DB:-ebc_core}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -26,12 +26,12 @@ services:
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ebc_core}
       DB_USERNAME: ${POSTGRES_USER:-ebc}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-ebc123}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no ambiente}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no ambiente}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
     ports:
-      - "${CORE_PORT:-8080}:8080"
+      - "127.0.0.1:${CORE_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,7 +57,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
     ports:
-      - "${KAFKA_PORT:-9092}:9092"
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
     volumes:
       - kafkadata:/var/lib/kafka/data
     healthcheck:
@@ -92,7 +92,7 @@ services:
       CREDIT_SERVICE_URI: http://core:8080
       BFF_SERVICE_URI: http://bff-mobile:8083
     ports:
-      - "${GATEWAY_PORT:-8088}:8088"
+      - "127.0.0.1:${GATEWAY_PORT:-8088}:8088"
     depends_on:
       - core
       - bff-mobile
@@ -102,8 +102,8 @@ services:
     container_name: ebc-mailpit
     restart: unless-stopped
     ports:
-      - "${SMTP_PORT:-1025}:1025"
-      - "${MAILPIT_WEB_PORT:-8025}:8025"
+      - "127.0.0.1:${SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_WEB_PORT:-8025}:8025"
 
   worker-notificacao:
     build:
@@ -132,7 +132,7 @@ services:
     container_name: ebc-web
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-3000}:8080"
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
     depends_on:
       - api-gateway
 
@@ -142,7 +142,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
