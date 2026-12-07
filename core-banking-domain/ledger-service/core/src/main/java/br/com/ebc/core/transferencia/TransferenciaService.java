@@ -8,6 +8,7 @@ import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
 import br.com.ebc.core.ledger.OutboxEventService;
+import br.com.ebc.core.limite.LimiteService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -59,6 +60,9 @@ public class TransferenciaService {
 
     @Autowired
     private OutboxEventService outboxEventService;
+
+    @Autowired
+    private LimiteService limiteService;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -123,6 +127,9 @@ public class TransferenciaService {
         BigDecimal saldoDestino = saldoMonetario(destino);
         if (saldoOrigem.compareTo(valor) < 0) {
             throw new BusinessException("Saldo insuficiente.");
+        }
+        if ("PIX".equals(tipoTransacao)) {
+            limiteService.consumir(origem.getId(), valor);
         }
 
         auditLogger.logAction("TRANSFERENCIA", "SOLICITACAO");
