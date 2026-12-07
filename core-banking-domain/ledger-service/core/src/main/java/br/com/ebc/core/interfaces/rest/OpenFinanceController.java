@@ -1,6 +1,7 @@
 package br.com.ebc.core.interfaces.rest;
 
 import br.com.ebc.core.openfinance.ConsentimentoOpenFinance;
+import br.com.ebc.core.openfinance.ConsentimentoOpenFinanceRequest;
 import br.com.ebc.core.openfinance.OpenFinanceService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.HttpStatus;
@@ -34,6 +35,18 @@ public class OpenFinanceController {
             @RequestParam String instituicaoDestino) {
         ConsentimentoOpenFinance consentimento =
                 openFinanceService.criarConsentimento(clienteId, email, instituicaoDestino);
+        return ResponseEntity.status(HttpStatus.CREATED).body(consentimento);
+    }
+
+    @PostMapping("/consentimentos")
+    public ResponseEntity<ConsentimentoOpenFinance> criarConsentimento(
+            @AuthenticationPrincipal String email,
+            @RequestBody ConsentimentoOpenFinanceRequest request) {
+        ConsentimentoOpenFinance consentimento = openFinanceService.criarConsentimento(
+                request.clienteId(),
+                email,
+                request.instituicaoDestino(),
+                request.escopos());
         return ResponseEntity.status(HttpStatus.CREATED).body(consentimento);
     }
 
