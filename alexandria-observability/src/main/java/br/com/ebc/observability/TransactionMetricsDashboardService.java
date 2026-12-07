@@ -1,0 +1,43 @@
+package br.com.ebc.observability;
+
+import br.com.ebc.ui.sdui.ScreenRenderer;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.Objects;
+
+public class TransactionMetricsDashboardService {
+
+    private final TransactionMetricsAggregator aggregator;
+    private final ScreenRenderer screenRenderer;
+
+    public TransactionMetricsDashboardService(
+            TransactionMetricsAggregator aggregator,
+            ScreenRenderer screenRenderer) {
+        this.aggregator = Objects.requireNonNull(aggregator, "Metrics aggregator is required");
+        this.screenRenderer = Objects.requireNonNull(screenRenderer, "Screen renderer is required");
+    }
+
+    public String render(JsonNode dashboard, Instant asOf) {
+        if (dashboard == null || !dashboard.isObject()) {
+            throw new IllegalArgumentException("Dashboard configuration is invalid");
+        }
+        JsonNode windowSeconds = dashboard.get("windowSeconds");
+        Duration configuredWindow = windowSeconds != null && windowSeconds.isIntegralNumber()
+                ? Duration.ofSeconds(windowSeconds.longValue())
+                : Duration.ZERO;
+        if (configuredWindow.isZero() || configuredWindow.isNegative()
+                || !aggregator.window().equals(configuredWindow)) {
+            throw new IllegalArgumentException("Dashboard and metric windows must match");
+        }
+        TransactionMetricsSnapshot snapshot = aggregator.snapshot(asOf);
+        Map<String, BigDecimal> values = Map.of(
+                "transactionTps", snapshot.transactionsPerSecond(),
+                "ledgerLatencyMillis", snapshot.averageLedgerLatencyMillis(),
+                "spiErrorRatePercentage", snapshot.spiErrorRatePercentage());
+        return screenRenderer.renderDashboardScreen(dashboard, values);
+    }
+}
