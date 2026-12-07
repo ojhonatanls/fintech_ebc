@@ -8,29 +8,72 @@ import java.util.Objects;
 public class PixMedRefundProcessor {
 
     public RefundReceipt process(RefundRequest request, RefundGateway gateway) {
-        Objects.requireNonNull(request, "A solicitação MED deve ser informada.");
-        Objects.requireNonNull(gateway, "O canal de devolução MED deve ser informado.");
+        return submit(prepare(request), gateway);
+    }
 
-        String endToEndId = requiredText(request.originalEndToEndId(), "O EndToEndId original");
-        String refundId = requiredText(request.refundId(), "O identificador da devolução");
-        BigDecimal originalAmount = positiveAmount(request.originalAmount(), "O valor original");
-        BigDecimal refundedAmount = nonNegativeAmount(request.alreadyRefunded(), "O total devolvido");
-        BigDecimal amount = positiveAmount(request.refundAmount(), "O valor da devolução");
+    public RefundCommand prepare(RefundRequest request) {
+        Objects.requireNonNull(request, "A solicitação MED deve ser informada.");
+
+        String endToEndId = requiredText(
+                request.originalEndToEndId(),
+                "O EndToEndId original");
+        String refundId = requiredText(
+                request.refundId(),
+                "O identificador da devolução");
+        BigDecimal originalAmount = positiveAmount(
+                request.originalAmount(),
+                "O valor original");
+        BigDecimal refundedAmount = nonNegativeAmount(
+                request.alreadyRefunded(),
+                "O total devolvido");
+        BigDecimal amount = positiveAmount(
+                request.refundAmount(),
+                "O valor da devolução");
         Objects.requireNonNull(request.reason(), "O motivo MED deve ser informado.");
         Instant receivedAt = Objects.requireNonNull(
-                request.receivedAt(), "O instante de recebimento deve ser informado.");
+                request.receivedAt(),
+                "O instante de recebimento deve ser informado.");
 
         BigDecimal remaining = originalAmount.subtract(refundedAmount);
         if (remaining.signum() <= 0 || amount.compareTo(remaining) > 0) {
             throw new IllegalArgumentException(
                     "O valor da devolução excede o saldo devolvível da transação original.");
         }
+        return new RefundCommand(
+                endToEndId,
+                refundId,
+                amount,
+                request.reason(),
+                receivedAt);
+    }
 
-        RefundCommand command = new RefundCommand(
-                endToEndId, refundId, amount, request.reason(), receivedAt);
+    public RefundReceipt submit(RefundCommand command, RefundGateway gateway) {
+        Objects.requireNonNull(command, "O comando MED deve ser informado.");
+        Objects.requireNonNull(gateway, "O canal de devolução MED deve ser informado.");
+        String endToEndId = requiredText(
+                command.originalEndToEndId(),
+                "O EndToEndId original");
+        String refundId = requiredText(
+                command.refundId(),
+                "O identificador da devolução");
+        BigDecimal amount = positiveAmount(
+                command.amount(),
+                "O valor da devolução");
+        Objects.requireNonNull(command.reason(), "O motivo MED deve ser informado.");
+        Instant receivedAt = Objects.requireNonNull(
+                command.receivedAt(),
+                "O instante de recebimento deve ser informado.");
+        RefundCommand normalizedCommand = new RefundCommand(
+                endToEndId,
+                refundId,
+                amount,
+                command.reason(),
+                receivedAt);
         RefundReceipt receipt = Objects.requireNonNull(
-                gateway.submit(command), "O canal MED retornou uma resposta vazia.");
+                gateway.submit(normalizedCommand),
+                "O canal MED retornou uma resposta vazia.");
         if (!refundId.equals(receipt.refundId())
+                || receipt.amount() == null
                 || amount.compareTo(receipt.amount()) != 0
                 || receipt.status() == null) {
             throw new IllegalStateException("A resposta MED não corresponde à solicitação enviada.");
