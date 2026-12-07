@@ -9,6 +9,7 @@ public class CardAuthorizationService {
 
     private final AuthorizationEngine authorizationEngine;
     private final MastercardGateway mastercardGateway;
+    private final CardRiskAuthorizationOrchestrator riskOrchestrator;
 
     public CardAuthorizationService(
             AuthorizationEngine authorizationEngine,
@@ -17,6 +18,9 @@ public class CardAuthorizationService {
                 authorizationEngine, "O motor de autorização deve ser informado.");
         this.mastercardGateway = Objects.requireNonNull(
                 mastercardGateway, "O gateway de cartões deve ser informado.");
+        this.riskOrchestrator = new CardRiskAuthorizationOrchestrator(
+                authorizationEngine,
+                mastercardGateway);
     }
 
     public AuthorizationResult authorize(AuthorizationRequest request) {
@@ -44,6 +48,12 @@ public class CardAuthorizationService {
                 networkResponse.authorizationCode(),
                 "AUTORIZACAO_APROVADA",
                 riskDecision.scoreRisco());
+    }
+
+    public CardRiskAuthorizationOrchestrator.AuthorizationResult authorize(
+            CardRiskAuthorizationOrchestrator.RiskAuthorizationRequest request,
+            CardRiskAuthorizationOrchestrator.RiskAssessmentContract riskAssessment) {
+        return riskOrchestrator.authorize(request, riskAssessment);
     }
 
     public record AuthorizationRequest(
