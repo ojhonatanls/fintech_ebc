@@ -4,11 +4,12 @@ import re
 import struct
 from typing import Mapping
 
-from tenant_shard_router import TenantShardRouter
+from tenant_shard_router import TenantRouteDecision, TenantShardRouter
 
 
 _SCHEMA_VERSION = "1.0"
 _MAXIMUM_BODY_BYTES = 4096
+_MAXIMUM_BATCH_TENANTS = 32
 
 
 class TenantShardRoutingApi:
@@ -22,15 +23,56 @@ class TenantShardRoutingApi:
             raise ValueError("request body must be an object")
         if set(payload) != {"tenantId"}:
             raise ValueError("request body must contain only tenantId")
-        tenant_id = payload.get("tenantId")
-        if (
-            not isinstance(tenant_id, str)
-            or not tenant_id.strip()
-            or tenant_id != tenant_id.strip()
-            or len(tenant_id) > 128
-        ):
-            raise ValueError("tenantId must be canonical non-empty text")
+        tenant_id = self._validate_tenant_id(payload.get("tenantId"))
         route = self._router.preview_route(tenant_id)
+        return self._route_response(tenant_id, route)
+
+    def resolve_many(self, payload: Mapping[str, object]) -> dict[str, object]:
+        if not isinstance(payload, Mapping):
+            raise ValueError("request body must be an object")
+        if set(payload) != {"tenantIds"}:
+            raise ValueError("request body must contain only tenantIds")
+        tenant_ids = payload.get("tenantIds")
+        if (
+            not isinstance(tenant_ids, list)
+            or not tenant_ids
+            or len(tenant_ids) > _MAXIMUM_BATCH_TENANTS
+        ):
+            raise ValueError(
+                f"tenantIds must contain between one and {_MAXIMUM_BATCH_TENANTS} entries"
+            )
+        tenant_ids = [
+            self._validate_tenant_id(tenant_id)
+            for tenant_id in tenant_ids
+        ]
+        if len(tenant_ids) != len(set(tenant_ids)):
+            raise ValueError("tenantIds must not contain duplicates")
+        routes = self._router.preview_routes(tenant_ids)
+        if len(routes) != len(tenant_ids):
+            raise ValueError("resolved route count does not match tenantIds")
+        decisions = [
+            self._route_response(tenant_id, route)
+            for tenant_id, route in zip(tenant_ids, routes)
+        ]
+        generations = {route.topology_generation for route in routes}
+        if len(generations) != 1:
+            raise ValueError("batch routes must use one topology generation")
+        generation = routes[0].topology_generation
+        return {
+            "schemaVersion": _SCHEMA_VERSION,
+            "topologyGeneration": generation,
+            "decisionCount": len(decisions),
+            "decisions": decisions,
+            "decisionDigest": self._batch_digest(generation, decisions),
+        }
+
+    def _route_response(
+        self,
+        tenant_id: str,
+        route: TenantRouteDecision,
+    ) -> dict[str, object]:
+        if route.tenant_id != tenant_id:
+            raise ValueError("resolved tenantId does not match the request")
         if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", route.shard_id) is None:
             raise ValueError("resolved shardId is outside the routing contract")
         if (
@@ -48,6 +90,16 @@ class TenantShardRoutingApi:
         response["decisionDigest"] = self._digest(response)
         return response
 
+    def _validate_tenant_id(self, tenant_id: object) -> str:
+        if (
+            not isinstance(tenant_id, str)
+            or not tenant_id.strip()
+            or tenant_id != tenant_id.strip()
+            or len(tenant_id) > 128
+        ):
+            raise ValueError("tenantId must be canonical non-empty text")
+        return tenant_id
+
     def __call__(self, environ, start_response):
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
@@ -58,27 +110,37 @@ class TenantShardRoutingApi:
                 {"error": "method_not_allowed"},
                 [("Allow", "POST")],
             )
-        if path != "/v1/tenant-routes":
+        if path not in {"/v1/tenant-routes", "/v1/tenant-routes/batch"}:
             return self._respond(
                 start_response,
                 "404 Not Found",
                 {"error": "route_not_found"},
             )
-        content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip()
+        content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
         if content_type != "application/json":
             return self._respond(
                 start_response,
                 "415 Unsupported Media Type",
                 {"error": "application_json_required"},
             )
-        try:
-            content_length = int(environ.get("CONTENT_LENGTH", "0"))
-        except ValueError:
+        content_length_value = environ.get("CONTENT_LENGTH", "")
+        if (
+            not isinstance(content_length_value, str)
+            or re.fullmatch(r"[0-9]+", content_length_value) is None
+        ):
             return self._respond(
                 start_response,
                 "400 Bad Request",
                 {"error": "invalid_content_length"},
             )
+        normalized_length = content_length_value.lstrip("0") or "0"
+        if len(normalized_length) > 4:
+            return self._respond(
+                start_response,
+                "413 Payload Too Large",
+                {"error": "request_body_too_large"},
+            )
+        content_length = int(normalized_length)
         if content_length < 1:
             return self._respond(
                 start_response,
@@ -93,8 +155,15 @@ class TenantShardRoutingApi:
             )
         body = environ["wsgi.input"].read(content_length)
         try:
-            payload = json.loads(body.decode("utf-8"))
-            response = self.resolve(payload)
+            payload = json.loads(
+                body.decode("utf-8"),
+                object_pairs_hook=self._unique_object,
+            )
+            response = (
+                self.resolve_many(payload)
+                if path == "/v1/tenant-routes/batch"
+                else self.resolve(payload)
+            )
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             return self._respond(
                 start_response,
@@ -123,6 +192,14 @@ class TenantShardRoutingApi:
         )
         return [encoded]
 
+    def _unique_object(self, pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("JSON object keys must be unique")
+            result[key] = value
+        return result
+
     def _digest(self, payload: Mapping[str, object]) -> str:
         digest = sha256()
         for field in (
@@ -134,6 +211,23 @@ class TenantShardRoutingApi:
             value = str(payload[field]).encode("utf-8")
             digest.update(struct.pack(">I", len(value)))
             digest.update(value)
+        return digest.hexdigest()
+
+    def _batch_digest(
+        self,
+        generation: int,
+        decisions: list[Mapping[str, object]],
+    ) -> str:
+        digest = sha256()
+        for value in (_SCHEMA_VERSION, str(generation), str(len(decisions))):
+            encoded = value.encode("utf-8")
+            digest.update(struct.pack(">I", len(encoded)))
+            digest.update(encoded)
+        for decision in decisions:
+            for field in ("tenantId", "decisionDigest"):
+                encoded = str(decision[field]).encode("utf-8")
+                digest.update(struct.pack(">I", len(encoded)))
+                digest.update(encoded)
         return digest.hexdigest()
 
     def _respond(
