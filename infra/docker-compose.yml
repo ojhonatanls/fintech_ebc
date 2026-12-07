@@ -67,6 +67,52 @@ services:
       retries: 10
       start_period: 30s
 
+  dynamodb-local:
+    image: amazon/dynamodb-local:2.5.4
+    container_name: ebc-dynamodb-local
+    profiles: ["local-data"]
+    restart: unless-stopped
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    ports:
+      - "127.0.0.1:${DYNAMODB_PORT:-8000}:8000"
+    volumes:
+      - dynamodbdata:/home/dynamodblocal/data
+
+  dynamodb-init:
+    image: amazon/aws-cli:2.17.31
+    container_name: ebc-dynamodb-init
+    profiles: ["local-data"]
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        attempt=0
+        until aws dynamodb list-tables --region us-east-1 --endpoint-url http://dynamodb-local:8000 >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 30 ]; then
+            printf '%s\n' "DynamoDB Local did not become ready" >&2
+            exit 1
+          fi
+          sleep 1
+        done
+        if ! aws dynamodb describe-table --region us-east-1 --endpoint-url http://dynamodb-local:8000 --table-name ebc-sessions >/dev/null 2>&1; then
+          aws dynamodb create-table --region us-east-1 --endpoint-url http://dynamodb-local:8000 --cli-input-json file:///seed/session-table.json
+          aws dynamodb wait table-exists --region us-east-1 --endpoint-url http://dynamodb-local:8000 --table-name ebc-sessions
+        fi
+        ttl_status=$$(aws dynamodb describe-time-to-live --region us-east-1 --endpoint-url http://dynamodb-local:8000 --table-name ebc-sessions --query 'TimeToLiveDescription.TimeToLiveStatus' --output text)
+        if [ "$$ttl_status" != "ENABLED" ] && [ "$$ttl_status" != "ENABLING" ]; then
+          aws dynamodb update-time-to-live --region us-east-1 --endpoint-url http://dynamodb-local:8000 --table-name ebc-sessions --time-to-live-specification Enabled=true,AttributeName=expiresAtEpochSeconds
+        fi
+    environment:
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ../dynamodb/scripts/session-table.json:/seed/session-table.json:ro
+    depends_on:
+      dynamodb-local:
+        condition: service_started
+
   bff-mobile:
     build:
       context: ..
@@ -152,6 +198,7 @@ services:
       retries: 5
 
 volumes:
+  dynamodbdata:
   pgdata:
   kafkadata:
   redisdata:
