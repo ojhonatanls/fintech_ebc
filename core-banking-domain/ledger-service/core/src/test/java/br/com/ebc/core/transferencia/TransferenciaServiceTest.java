@@ -7,6 +7,7 @@ import br.com.ebc.core.common.logging.AuditLogger;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.LedgerSettlementEventPublisher;
 import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.limite.LimiteService;
 import br.com.ebc.core.transacao.Transacao;
@@ -67,6 +68,9 @@ class TransferenciaServiceTest {
     private OutboxEventService outboxEventService;
 
     @Mock
+    private LedgerSettlementEventPublisher ledgerSettlementEventPublisher;
+
+    @Mock
     private LimiteService limiteService;
 
     @InjectMocks
@@ -114,7 +118,10 @@ class TransferenciaServiceTest {
 
         verify(contaRepository, never()).save(any(Conta.class));
         verify(transacaoRepository, never()).save(org.mockito.ArgumentMatchers.any(Transacao.class));
-        verifyNoInteractions(lancamentoContabilService, outboxEventService);
+        verifyNoInteractions(
+                lancamentoContabilService,
+                outboxEventService,
+                ledgerSettlementEventPublisher);
     }
 
     @Test
@@ -149,6 +156,7 @@ class TransferenciaServiceTest {
         verify(idempotenciaService).vincularTransacao(CHAVE_IDEMPOTENCIA, 301L);
         verify(outboxEventService).enfileirar(eq("TRANSFERENCIA_CONCLUIDA"), eq(301L),
                 org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("\"transacaoId\":301")));
+        verify(ledgerSettlementEventPublisher).publish(transacao);
         verifyNoInteractions(limiteService);
     }
 
@@ -177,7 +185,10 @@ class TransferenciaServiceTest {
         assertEquals(new BigDecimal("5.00"), contas.get(1).getSaldo());
         verify(contaRepository, never()).save(any(Conta.class));
         verify(transacaoRepository, never()).save(any(Transacao.class));
-        verifyNoInteractions(lancamentoContabilService, outboxEventService);
+        verifyNoInteractions(
+                lancamentoContabilService,
+                outboxEventService,
+                ledgerSettlementEventPublisher);
     }
 
     @Test
@@ -197,7 +208,12 @@ class TransferenciaServiceTest {
                 "titular@ebc.com", CHAVE_IDEMPOTENCIA);
 
         assertEquals(existente, resposta);
-        verifyNoInteractions(contaRepository, limiteService, lancamentoContabilService, outboxEventService);
+        verifyNoInteractions(
+                contaRepository,
+                limiteService,
+                lancamentoContabilService,
+                outboxEventService,
+                ledgerSettlementEventPublisher);
     }
 
     @Test
@@ -216,7 +232,11 @@ class TransferenciaServiceTest {
                 "titular@ebc.com", CHAVE_IDEMPOTENCIA);
 
         assertEquals(existente, resposta);
-        verifyNoInteractions(contaRepository, lancamentoContabilService, outboxEventService);
+        verifyNoInteractions(
+                contaRepository,
+                lancamentoContabilService,
+                outboxEventService,
+                ledgerSettlementEventPublisher);
     }
 
     @Test
