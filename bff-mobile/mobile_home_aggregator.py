@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hashlib
 import hmac
+import math
 import re
+import threading
+import time
 from typing import Callable, Protocol
 
 
@@ -65,6 +68,159 @@ class MobileHome:
         }
 
 
+@dataclass(frozen=True)
+class SectionMetricsSnapshot:
+    request_count: int
+    available_count: int
+    unavailable_count: int
+    timeout_count: int
+    empty_count: int
+    error_count: int
+    total_duration_ns: int
+
+    @property
+    def average_duration_ms(self) -> float:
+        if self.request_count == 0:
+            return 0.0
+        return self.total_duration_ns / self.request_count / 1_000_000
+
+    def as_dict(self) -> dict[str, int | float]:
+        return {
+            "requestCount": self.request_count,
+            "availableCount": self.available_count,
+            "unavailableCount": self.unavailable_count,
+            "timeoutCount": self.timeout_count,
+            "emptyCount": self.empty_count,
+            "errorCount": self.error_count,
+            "totalDurationNs": self.total_duration_ns,
+            "averageDurationMs": self.average_duration_ms,
+        }
+
+
+@dataclass(frozen=True)
+class HomeMetricsSnapshot:
+    total: SectionMetricsSnapshot
+    sections: tuple[tuple[str, SectionMetricsSnapshot], ...]
+    maximum_section_entries: int
+
+    def section(self, name: str) -> SectionMetricsSnapshot:
+        return next(
+            (
+                metrics
+                for section_name, metrics in self.sections
+                if section_name == name
+            ),
+            SectionMetricsSnapshot(0, 0, 0, 0, 0, 0, 0),
+        )
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "total": self.total.as_dict(),
+            "maximumSectionEntries": self.maximum_section_entries,
+            "sections": {
+                name: metrics.as_dict()
+                for name, metrics in self.sections
+            },
+        }
+
+
+class _SectionCounters:
+    def __init__(self):
+        self.request_count = 0
+        self.available_count = 0
+        self.unavailable_count = 0
+        self.timeout_count = 0
+        self.empty_count = 0
+        self.error_count = 0
+        self.total_duration_ns = 0
+
+    def record(self, section: HomeSection, duration_ns: int) -> None:
+        self.request_count += 1
+        self.total_duration_ns += duration_ns
+        if section.status == "available":
+            self.available_count += 1
+        else:
+            self.unavailable_count += 1
+            if section.error_code == "UPSTREAM_TIMEOUT":
+                self.timeout_count += 1
+            elif section.error_code == "UPSTREAM_EMPTY":
+                self.empty_count += 1
+            else:
+                self.error_count += 1
+
+    def snapshot(self) -> SectionMetricsSnapshot:
+        return SectionMetricsSnapshot(
+            self.request_count,
+            self.available_count,
+            self.unavailable_count,
+            self.timeout_count,
+            self.empty_count,
+            self.error_count,
+            self.total_duration_ns,
+        )
+
+
+class HomeAggregationMetrics:
+    def __init__(self, maximum_section_entries: int = 8):
+        if (
+            isinstance(maximum_section_entries, bool)
+            or not isinstance(maximum_section_entries, int)
+            or maximum_section_entries < 1
+        ):
+            raise ValueError("maximum_section_entries must be positive")
+        self._maximum_section_entries = maximum_section_entries
+        self._sections: dict[str, _SectionCounters] = {}
+        self._overflow = _SectionCounters()
+        self._total = _SectionCounters()
+        self._lock = threading.Lock()
+
+    def record(
+        self,
+        section_name: str,
+        section: HomeSection,
+        duration_ns: int,
+    ) -> None:
+        if not isinstance(section_name, str) or not section_name.strip():
+            raise ValueError("section_name must be non-empty text")
+        if len(section_name) > 64:
+            raise ValueError("section_name exceeds the maximum length")
+        if not isinstance(section, HomeSection):
+            raise TypeError("section must be a HomeSection")
+        if section.status not in {"available", "unavailable"}:
+            raise ValueError("section status is unsupported")
+        if (
+            isinstance(duration_ns, bool)
+            or not isinstance(duration_ns, int)
+            or duration_ns < 0
+        ):
+            raise ValueError("duration_ns must be a non-negative integer")
+        name = section_name.strip()
+        with self._lock:
+            counters = self._sections.get(name)
+            if counters is None:
+                if len(self._sections) >= self._maximum_section_entries:
+                    counters = self._overflow
+                else:
+                    counters = _SectionCounters()
+                    self._sections[name] = counters
+            counters.record(section, duration_ns)
+            self._total.record(section, duration_ns)
+
+    def snapshot(self) -> HomeMetricsSnapshot:
+        with self._lock:
+            sections = {
+                name: counters.snapshot()
+                for name, counters in self._sections.items()
+            }
+            if self._overflow.request_count:
+                sections["_overflow"] = self._overflow.snapshot()
+            return HomeMetricsSnapshot(
+                self._total.snapshot(),
+                tuple(sorted(sections.items())),
+                self._maximum_section_entries,
+            )
+
+
 class MobileHomeAggregator:
     def __init__(
         self,
@@ -74,16 +230,33 @@ class MobileHomeAggregator:
         *,
         risk_source: RiskAssessmentSource | None = None,
         pix_refund_source: PixRefundSource | None = None,
+        metrics: HomeAggregationMetrics | None = None,
     ):
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
-        if not isinstance(max_workers, int) or max_workers < 1:
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+        ):
+            raise ValueError("timeout_seconds must be finite and positive")
+        try:
+            normalized_timeout = float(timeout_seconds)
+        except OverflowError:
+            raise ValueError("timeout_seconds must be finite and positive") from None
+        if not math.isfinite(normalized_timeout) or normalized_timeout <= 0:
+            raise ValueError("timeout_seconds must be finite and positive")
+        if (
+            isinstance(max_workers, bool)
+            or not isinstance(max_workers, int)
+            or max_workers < 1
+        ):
             raise ValueError("max_workers must be positive")
         self._source = source
-        self._timeout_seconds = timeout_seconds
+        self._timeout_seconds = normalized_timeout
         self._max_workers = max_workers
         self._risk_source = risk_source
         self._pix_refund_source = pix_refund_source
+        if metrics is not None and not isinstance(metrics, HomeAggregationMetrics):
+            raise TypeError("metrics must be HomeAggregationMetrics")
+        self._metrics = metrics if metrics is not None else HomeAggregationMetrics()
 
     def aggregate(self, customer_id: str) -> MobileHome:
         if not isinstance(customer_id, str) or not customer_id.strip():
@@ -105,33 +278,63 @@ class MobileHomeAggregator:
                 )
             )
         results: dict[str, HomeSection] = {}
-        with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
+        executor = ThreadPoolExecutor(max_workers=self._max_workers)
+        try:
             futures = {
                 executor.submit(request): name
                 for name, request in requests.items()
+            }
+            submitted_at = {
+                future: time.monotonic_ns()
+                for future in futures
             }
             try:
                 for future in as_completed(futures, timeout=self._timeout_seconds):
                     name = futures[future]
                     try:
-                        results[name] = self._normalize(
+                        section = self._normalize(
                             name,
                             future.result(),
                             customer_id,
                         )
                     except Exception:
-                        results[name] = HomeSection("unavailable", None, "UPSTREAM_ERROR")
+                        section = HomeSection(
+                            "unavailable",
+                            None,
+                            "UPSTREAM_ERROR",
+                        )
+                    results[name] = section
+                    self._metrics.record(
+                        name,
+                        section,
+                        max(0, time.monotonic_ns() - submitted_at[future]),
+                    )
             except TimeoutError:
                 for future, name in futures.items():
                     if name not in results:
                         future.cancel()
-                        results[name] = HomeSection("unavailable", None, "UPSTREAM_TIMEOUT")
+                        section = HomeSection(
+                            "unavailable",
+                            None,
+                            "UPSTREAM_TIMEOUT",
+                        )
+                        results[name] = section
+                        self._metrics.record(
+                            name,
+                            section,
+                            max(0, time.monotonic_ns() - submitted_at[future]),
+                        )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
 
         return MobileHome(
             customer_id=customer_id,
             sections={name: results[name] for name in requests},
             generated_at=self._now(),
         )
+
+    def metrics_snapshot(self) -> HomeMetricsSnapshot:
+        return self._metrics.snapshot()
 
     def _normalize(
         self,
