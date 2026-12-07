@@ -1,0 +1,16 @@
+package br.com.ebc.observability;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+public record TransactionMetricsSnapshot(
+        long transactionCount,
+        BigDecimal transactionsPerSecond,
+        long ledgerLatencySampleCount,
+        BigDecimal averageLedgerLatencyMillis,
+        long spiResponseCount,
+        long spiFailureCount,
+        BigDecimal spiErrorRatePercentage,
+        Instant windowStart,
+        Instant windowEnd) {
+}
