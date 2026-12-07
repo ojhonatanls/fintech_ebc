@@ -26,4 +26,16 @@ public class GatewayApplication {
             GatewayMetadataFilter.GatewayRequestMetrics metrics) {
         return new GatewayMetadataFilter(metrics);
     }
+
+    @Bean
+    public GatewayIdempotencyFilter.GatewayIdempotencyMetrics
+            gatewayIdempotencyMetrics() {
+        return new GatewayIdempotencyFilter.GatewayIdempotencyMetrics(128);
+    }
+
+    @Bean
+    public GlobalFilter gatewayIdempotencyFilter(
+            GatewayIdempotencyFilter.GatewayIdempotencyMetrics metrics) {
+        return new GatewayIdempotencyFilter(metrics);
+    }
 }
