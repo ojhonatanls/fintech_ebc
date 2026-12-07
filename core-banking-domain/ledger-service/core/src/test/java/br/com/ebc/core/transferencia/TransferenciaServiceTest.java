@@ -8,6 +8,7 @@ import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
 import br.com.ebc.core.ledger.OutboxEventService;
+import br.com.ebc.core.limite.LimiteService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -63,6 +65,9 @@ class TransferenciaServiceTest {
 
     @Mock
     private OutboxEventService outboxEventService;
+
+    @Mock
+    private LimiteService limiteService;
 
     @InjectMocks
     private TransferenciaService transferenciaService;
@@ -144,6 +149,55 @@ class TransferenciaServiceTest {
         verify(idempotenciaService).vincularTransacao(CHAVE_IDEMPOTENCIA, 301L);
         verify(outboxEventService).enfileirar(eq("TRANSFERENCIA_CONCLUIDA"), eq(301L),
                 org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("\"transacaoId\":301")));
+        verifyNoInteractions(limiteService);
+    }
+
+    @Test
+    void pixConsomeLimiteDiarioDaContaDeOrigem() {
+        prepararPixValido(new BigDecimal("10.10"), true);
+
+        transferenciaService.transferirPix(
+                new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), null),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA);
+
+        verify(limiteService).consumir(10L, new BigDecimal("10.10"));
+    }
+
+    @Test
+    void pixAcimaDoLimiteNaoAlteraSaldosNemPersisteTransacao() {
+        List<Conta> contas = prepararPixValido(new BigDecimal("10.10"), false);
+        doThrow(new BusinessException("Limite diario excedido"))
+                .when(limiteService).consumir(10L, new BigDecimal("10.10"));
+
+        assertThrows(BusinessException.class, () -> transferenciaService.transferirPix(
+                new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), null),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA));
+
+        assertEquals(new BigDecimal("100.00"), contas.get(0).getSaldo());
+        assertEquals(new BigDecimal("5.00"), contas.get(1).getSaldo());
+        verify(contaRepository, never()).save(any(Conta.class));
+        verify(transacaoRepository, never()).save(any(Transacao.class));
+        verifyNoInteractions(lancamentoContabilService, outboxEventService);
+    }
+
+    @Test
+    void repeticaoDePixIdempotenteNaoConsomeLimiteNovamente() {
+        Cliente titular = cliente(7L);
+        Transacao existente = new Transacao();
+        existente.setId(301L);
+        when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com"))
+                .thenReturn(List.of(titular));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", "10.10", "PIX", "PIX"))
+                .thenReturn(Optional.of(301L));
+        when(transacaoRepository.findById(301L)).thenReturn(Optional.of(existente));
+
+        Transacao resposta = transferenciaService.transferirPix(
+                new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), null),
+                "titular@ebc.com", CHAVE_IDEMPOTENCIA);
+
+        assertEquals(existente, resposta);
+        verifyNoInteractions(contaRepository, limiteService, lancamentoContabilService, outboxEventService);
     }
 
     @Test
@@ -178,6 +232,28 @@ class TransferenciaServiceTest {
         cliente.setId(id);
         cliente.setEmail("titular@ebc.com");
         return cliente;
+    }
+
+    private List<Conta> prepararPixValido(BigDecimal valor, boolean persistirTransacao) {
+        Cliente titular = cliente(7L);
+        Conta origem = conta(10L, 7L, "1001", new BigDecimal("100.00"));
+        Conta destino = conta(11L, 9L, "2002", new BigDecimal("5.00"));
+        when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com"))
+                .thenReturn(List.of(titular));
+        when(contaRepository.findByNumeroInForUpdate(anyList()))
+                .thenReturn(List.of(origem, destino));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", valor.toPlainString(), "PIX", "PIX"))
+                .thenReturn(Optional.empty());
+        if (persistirTransacao) {
+            when(transacaoRepository.save(any(Transacao.class)))
+                    .thenAnswer(invocation -> {
+                        Transacao salva = invocation.getArgument(0);
+                        salva.setId(301L);
+                        return salva;
+                    });
+        }
+        return List.of(origem, destino);
     }
 
     private Conta conta(Long id, Long clienteId, String numero, BigDecimal saldo) {
