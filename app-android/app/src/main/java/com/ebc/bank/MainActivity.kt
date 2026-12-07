@@ -47,6 +47,7 @@ private fun BankHome(api: EbcBankApi) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf<String?>(null) }
     var feed by remember { mutableStateOf<BankFeed?>(null) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -61,6 +62,50 @@ private fun BankHome(api: EbcBankApi) {
             Text("R$ ${resumo.balance}", style = MaterialTheme.typography.headlineSmall)
             Text("Contas", style = MaterialTheme.typography.titleMedium)
             resumo.accounts.forEach { Text(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    enabled = !loading,
+                    onClick = {
+                        val activeToken = token
+                        if (activeToken != null) {
+                            loading = true
+                            message = ""
+                            scope.launch {
+                                try {
+                                    feed = api.loadFeed(activeToken)
+                                } catch (exception: BankApiException) {
+                                    message = exception.message
+                                        ?: "Nao foi possivel atualizar sua conta."
+                                    if (exception.statusCode == 401) {
+                                        token = null
+                                        feed = null
+                                        password = ""
+                                    }
+                                } finally {
+                                    loading = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text("Atualizar")
+                }
+                Button(
+                    enabled = !loading,
+                    onClick = {
+                        token = null
+                        feed = null
+                        password = ""
+                        message = ""
+                    }
+                ) {
+                    Text("Sair")
+                }
+                if (loading) CircularProgressIndicator()
+            }
+            if (message.isNotBlank()) {
+                Text(message, color = MaterialTheme.colorScheme.error)
+            }
             Text("Movimentacoes recentes", style = MaterialTheme.typography.titleMedium)
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(resumo.transactions) { Text(it) }
@@ -89,9 +134,11 @@ private fun BankHome(api: EbcBankApi) {
                         message = ""
                         scope.launch {
                             try {
-                                val token = api.login(email, password)
-                                feed = api.loadFeed(token)
-                            } catch (exception: Exception) {
+                                val activeToken = api.login(email, password)
+                                val homeFeed = api.loadFeed(activeToken)
+                                token = activeToken
+                                feed = homeFeed
+                            } catch (exception: BankApiException) {
                                 message = exception.message ?: "Nao foi possivel carregar sua conta."
                             } finally {
                                 loading = false
