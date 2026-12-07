@@ -1,9 +1,10 @@
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from consistent_hash_ring import ConsistentHashRing
-from tenant_shard_router import Tenant, TenantShardRouter
+from tenant_shard_router import Tenant, TenantRouteDecision, TenantShardRouter
 from tenant_shard_routing_api import TenantShardRoutingApi
 
 
@@ -110,6 +111,309 @@ class TenantShardRoutingApiTest(unittest.TestCase):
         )
         self.assertEqual("413 Payload Too Large", status)
 
+    def test_accepts_case_insensitive_json_content_type_and_optional_parameters(self):
+        api = self.api()
+        body = b'{"tenantId":"tenant-842"}'
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes",
+            body,
+            content_type="Application/JSON; charset=UTF-8",
+        )
+
+        self.assertEqual("200 OK", status)
+        self.assertEqual("tenant-842", payload["tenantId"])
+
+    def test_rejects_content_length_with_signs_spaces_or_non_decimal_characters(self):
+        api = self.api()
+        body = b'{"tenantId":"tenant-842"}'
+        for content_length in ("+25", "-25", " 25", "2_5", "2.5", ""):
+            with self.subTest(content_length=content_length):
+                status, payload = self.request(
+                    api,
+                    "POST",
+                    "/v1/tenant-routes",
+                    body,
+                    content_length=content_length,
+                )
+
+                self.assertEqual("400 Bad Request", status)
+                self.assertEqual("invalid_content_length", payload["error"])
+
+    def test_rejects_duplicate_json_object_keys(self):
+        api = self.api()
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes",
+            b'{"tenantId":"tenant-842","tenantId":"missing"}',
+        )
+
+        self.assertEqual("400 Bad Request", status)
+        self.assertEqual("invalid_route_request", payload["error"])
+
+    def test_accepts_body_at_exact_size_limit(self):
+        api = self.api()
+        body = b'{"tenantId":"tenant-842"}'
+        body += b" " * (4096 - len(body))
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes",
+            body,
+        )
+
+        self.assertEqual("200 OK", status)
+        self.assertEqual("tenant-842", payload["tenantId"])
+
+    def test_batch_resolve_returns_ordered_decisions_with_one_generation(self):
+        api = self.batch_api()
+        tenant_ids = ["tenant-1", "tenant-2", "tenant-3"]
+
+        response = api.resolve_many({"tenantIds": tenant_ids})
+        individual = [
+            api.resolve({"tenantId": tenant_id})
+            for tenant_id in tenant_ids
+        ]
+
+        self.assertEqual("1.0", response["schemaVersion"])
+        self.assertEqual(3, response["decisionCount"])
+        self.assertEqual(tenant_ids, [
+            decision["tenantId"] for decision in response["decisions"]
+        ])
+        self.assertEqual(
+            individual,
+            response["decisions"],
+        )
+        self.assertEqual(4, response["topologyGeneration"])
+        self.assertEqual(
+            {4},
+            {
+                decision["topologyGeneration"]
+                for decision in response["decisions"]
+            },
+        )
+        self.assertEqual(64, len(response["decisionDigest"]))
+
+    def test_batch_digest_changes_when_decision_order_changes(self):
+        api = self.batch_api()
+        first = api.resolve_many({
+            "tenantIds": ["tenant-1", "tenant-2"],
+        })
+        reversed_order = api.resolve_many({
+            "tenantIds": ["tenant-2", "tenant-1"],
+        })
+
+        self.assertNotEqual(first["decisionDigest"], reversed_order["decisionDigest"])
+        self.assertEqual(
+            ["tenant-1", "tenant-2"],
+            [decision["tenantId"] for decision in first["decisions"]],
+        )
+        self.assertEqual(
+            ["tenant-2", "tenant-1"],
+            [decision["tenantId"] for decision in reversed_order["decisions"]],
+        )
+
+    def test_batch_resolve_rejects_invalid_shapes_duplicates_and_oversized_batches(self):
+        api = self.batch_api()
+        invalid_payloads = (
+            {},
+            {"tenantId": "tenant-1"},
+            {"tenantIds": None},
+            {"tenantIds": ()},
+            {"tenantIds": []},
+            {"tenantIds": ["tenant-1", "tenant-1"]},
+            {"tenantIds": [" tenant-1"]},
+            {"tenantIds": ["x" * 129]},
+            {"tenantIds": [1]},
+            {"tenantIds": [f"tenant-{index}" for index in range(33)]},
+            {
+                "tenantIds": ["tenant-1"],
+                "topologyGeneration": 4,
+            },
+        )
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    api.resolve_many(payload)
+
+    def test_batch_resolve_accepts_maximum_supported_tenant_count(self):
+        api = self.batch_api()
+        tenant_ids = [f"tenant-{index}" for index in range(32)]
+
+        response = api.resolve_many({"tenantIds": tenant_ids})
+
+        self.assertEqual(32, response["decisionCount"])
+        self.assertEqual(32, len(response["decisions"]))
+        self.assertEqual(64, len(response["decisionDigest"]))
+
+    def test_batch_resolution_is_all_or_nothing_for_unknown_tenant(self):
+        api = self.api()
+
+        with self.assertRaisesRegex(LookupError, "was not found"):
+            api.resolve_many({
+                "tenantIds": ["tenant-842", "missing-tenant"],
+            })
+
+    def test_batch_rejects_mixed_generations_and_mismatched_tenant_responses(self):
+        api = self.batch_api()
+        with patch.object(
+            api._router,
+            "preview_routes",
+            return_value=(
+                TenantRouteDecision("tenant-1", "shard-a", 4),
+                TenantRouteDecision("tenant-2", "shard-b", 5),
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "one topology generation"):
+                api.resolve_many({"tenantIds": ["tenant-1", "tenant-2"]})
+
+        with patch.object(
+            api._router,
+            "preview_routes",
+            return_value=(TenantRouteDecision("other-tenant", "shard-a", 4),),
+        ):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                api.resolve_many({"tenantIds": ["tenant-1"]})
+
+    def test_single_resolution_rejects_mismatched_router_result(self):
+        api = self.batch_api()
+        with patch.object(
+            api._router,
+            "preview_route",
+            return_value=TenantRouteDecision("other-tenant", "shard-0", 4),
+        ):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                api.resolve({"tenantId": "tenant-1"})
+
+    def test_wsgi_batch_route_returns_bounded_safe_route_metadata(self):
+        api = self.batch_api()
+        body = json.dumps({
+            "tenantIds": ["tenant-1", "tenant-2"],
+        }).encode("utf-8")
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes/batch",
+            body,
+        )
+
+        self.assertEqual("200 OK", status)
+        self.assertEqual(2, payload["decisionCount"])
+        self.assertEqual(64, len(payload["decisionDigest"]))
+        self.assertNotIn("address", payload)
+        self.assertNotIn("connection", payload)
+
+    def test_wsgi_batch_route_rejects_duplicate_keys_and_invalid_media_types(self):
+        api = self.batch_api()
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes/batch",
+            b'{"tenantIds":["tenant-1"],"tenantIds":["tenant-2"]}',
+        )
+        self.assertEqual("400 Bad Request", status)
+        self.assertEqual("invalid_route_request", payload["error"])
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes/batch",
+            b'{"tenantIds":["tenant-1"]}',
+            content_type="text/plain",
+        )
+        self.assertEqual("415 Unsupported Media Type", status)
+        self.assertEqual("application_json_required", payload["error"])
+
+    def test_wsgi_batch_route_maps_unknown_tenant_to_not_found(self):
+        api = self.api()
+        body = json.dumps({
+            "tenantIds": ["tenant-842", "missing-tenant"],
+        }).encode("utf-8")
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes/batch",
+            body,
+        )
+
+        self.assertEqual("404 Not Found", status)
+        self.assertEqual("tenant_not_found", payload["error"])
+
+    def test_wsgi_route_accepts_canonical_decimal_length_with_leading_zeroes(self):
+        api = self.api()
+        body = b'{"tenantId":"tenant-842"}'
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes",
+            body,
+            content_length=("0" * 24) + str(len(body)),
+        )
+
+        self.assertEqual("200 OK", status)
+        self.assertEqual("tenant-842", payload["tenantId"])
+
+    def test_wsgi_returns_not_found_for_unregistered_path(self):
+        api = self.api()
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v1/tenant-routes/unknown",
+            b'{"tenantId":"tenant-842"}',
+        )
+
+        self.assertEqual("404 Not Found", status)
+        self.assertEqual("route_not_found", payload["error"])
+
+    def test_batch_resolution_processes_ten_thousand_tenants_in_bounded_groups(self):
+        api = self.batch_api()
+        counts = {}
+        tenant_total = 10_000
+        batch_size = 32
+
+        for start in range(0, tenant_total, batch_size):
+            tenant_ids = [
+                f"tenant-{index}"
+                for index in range(start, min(start + batch_size, tenant_total))
+            ]
+            response = api.resolve_many({"tenantIds": tenant_ids})
+            self.assertEqual(len(tenant_ids), response["decisionCount"])
+            self.assertEqual(4, response["topologyGeneration"])
+            for decision in response["decisions"]:
+                shard = decision["shardId"]
+                counts[shard] = counts.get(shard, 0) + 1
+
+        self.assertEqual(tenant_total, sum(counts.values()))
+        self.assertEqual(4, len(counts))
+
+    def test_maps_missing_and_zero_length_bodies_to_bad_request(self):
+        api = self.api()
+        for body, content_length, error in (
+            (b"", "0", "request_body_required"),
+            (b'{"tenantId":"tenant-842"}', "0", "request_body_required"),
+        ):
+            with self.subTest(content_length=content_length, body=body):
+                status, payload = self.request(
+                    api,
+                    "POST",
+                    "/v1/tenant-routes",
+                    body,
+                    content_length=content_length,
+                )
+
+                self.assertEqual("400 Bad Request", status)
+                self.assertEqual(error, payload["error"])
+
     def test_routes_ten_thousand_tenants_with_stable_generation(self):
         ring = ConsistentHashRing(replicas=128)
         for index in range(4):
@@ -163,13 +467,44 @@ class TenantShardRoutingApiTest(unittest.TestCase):
         router = TenantShardRouter(ring, RoutingPool(), tenants.get)
         return TenantShardRoutingApi(router)
 
-    def request(self, api, method, path, body):
+    def batch_api(self):
+        ring = ConsistentHashRing(replicas=32)
+        for index in range(4):
+            ring.add_node(
+                f"shard-{index}",
+                f"db-{index}.internal:5432",
+                index + 1,
+            )
+        router = TenantShardRouter(
+            ring,
+            RoutingPool(),
+            lambda tenant_id: Tenant(
+                tenant_id,
+                f"ledger-{tenant_id}",
+                "shard-2" if tenant_id.endswith("-2") else None,
+            ),
+        )
+        return TenantShardRoutingApi(router)
+
+    def request(
+        self,
+        api,
+        method,
+        path,
+        body,
+        content_type="application/json",
+        content_length=None,
+    ):
         response = {}
         environ = {
             "REQUEST_METHOD": method,
             "PATH_INFO": path,
-            "CONTENT_TYPE": "application/json",
-            "CONTENT_LENGTH": str(len(body)),
+            "CONTENT_TYPE": content_type,
+            "CONTENT_LENGTH": (
+                str(len(body))
+                if content_length is None
+                else content_length
+            ),
             "wsgi.input": io.BytesIO(body),
         }
         result = api(
