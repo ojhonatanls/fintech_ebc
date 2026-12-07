@@ -1,6 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import hmac
+import re
 from typing import Callable, Protocol
 
 
@@ -20,6 +24,11 @@ class HomeDataSource(Protocol):
 
 class RiskAssessmentSource(Protocol):
     def get_latest_risk_assessment(self, customer_id: str) -> object:
+        ...
+
+
+class PixRefundSource(Protocol):
+    def get_recent_refund_events(self, customer_id: str) -> object:
         ...
 
 
@@ -61,9 +70,10 @@ class MobileHomeAggregator:
         self,
         source: HomeDataSource,
         timeout_seconds: float = 1.5,
-        max_workers: int = 3,
+        max_workers: int = 5,
         *,
         risk_source: RiskAssessmentSource | None = None,
+        pix_refund_source: PixRefundSource | None = None,
     ):
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -73,6 +83,7 @@ class MobileHomeAggregator:
         self._timeout_seconds = timeout_seconds
         self._max_workers = max_workers
         self._risk_source = risk_source
+        self._pix_refund_source = pix_refund_source
 
     def aggregate(self, customer_id: str) -> MobileHome:
         if not isinstance(customer_id, str) or not customer_id.strip():
@@ -87,6 +98,12 @@ class MobileHomeAggregator:
             requests["riskAssessment"] = (
                 lambda: self._risk_source.get_latest_risk_assessment(customer_id)
             )
+        if self._pix_refund_source is not None:
+            requests["pixRefunds"] = (
+                lambda: self._pix_refund_source.get_recent_refund_events(
+                    customer_id
+                )
+            )
         results: dict[str, HomeSection] = {}
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             futures = {
@@ -97,7 +114,11 @@ class MobileHomeAggregator:
                 for future in as_completed(futures, timeout=self._timeout_seconds):
                     name = futures[future]
                     try:
-                        results[name] = self._normalize(name, future.result())
+                        results[name] = self._normalize(
+                            name,
+                            future.result(),
+                            customer_id,
+                        )
                     except Exception:
                         results[name] = HomeSection("unavailable", None, "UPSTREAM_ERROR")
             except TimeoutError:
@@ -112,9 +133,16 @@ class MobileHomeAggregator:
             generated_at=self._now(),
         )
 
-    def _normalize(self, section: str, payload: object) -> HomeSection:
+    def _normalize(
+        self,
+        section: str,
+        payload: object,
+        customer_id: str,
+    ) -> HomeSection:
         if payload is None:
             return HomeSection("unavailable", None, "UPSTREAM_EMPTY")
+        if section == "pixRefunds":
+            return self._normalize_pix_refunds(payload, customer_id)
         if not isinstance(payload, dict):
             raise TypeError(f"{section} response must be an object")
 
@@ -163,6 +191,347 @@ class MobileHomeAggregator:
             "resetsAt": self._text(payload.get("resetsAt"), "pix limit resetsAt"),
         }, None)
 
+    def _normalize_pix_refunds(
+        self,
+        payload: object,
+        customer_id: str,
+    ) -> HomeSection:
+        if not isinstance(payload, list) or len(payload) > 1000:
+            raise ValueError("PIX refund events must be a bounded list")
+        records = []
+        seen_notifications: dict[str, str] = {}
+        seen_refunds = set()
+        for index, event in enumerate(payload, start=1):
+            record = self._validate_pix_refund_event(
+                event,
+                customer_id,
+                index,
+            )
+            notification_id = record["notificationId"]
+            digest = record["sourceDigest"]
+            previous_digest = seen_notifications.get(notification_id)
+            if previous_digest is not None:
+                if previous_digest != digest:
+                    raise ValueError("PIX refund notification ID has conflicting content")
+                continue
+            if record["refundId"] in seen_refunds:
+                raise ValueError("PIX refund events contain duplicate refund IDs")
+            seen_notifications[notification_id] = digest
+            seen_refunds.add(record["refundId"])
+            records.append(record)
+        records.sort(
+            key=lambda item: (item["processedAt"], item["notificationId"]),
+            reverse=True,
+        )
+        pending_count = sum(
+            item["status"] in {"ACCEPTED", "PROCESSING"}
+            for item in records
+        )
+        completed_count = sum(
+            item["status"] == "COMPLETED"
+            for item in records
+        )
+        attention_count = sum(
+            item["priority"] == "CRITICAL"
+            or item["status"] == "REJECTED"
+            for item in records
+        )
+        total_amount = sum(
+            (Decimal(item["amount"]) for item in records),
+            Decimal("0.00"),
+        )
+        return HomeSection("available", {
+            "totalCount": len(records),
+            "pendingCount": pending_count,
+            "completedCount": completed_count,
+            "attentionRequiredCount": attention_count,
+            "totalAmount": format(total_amount, ".2f"),
+            "items": [
+                {
+                    "refundId": item["refundId"],
+                    "status": item["status"],
+                    "amount": item["amount"],
+                    "reason": item["reason"],
+                    "protocol": item["protocol"],
+                    "processedAt": item["processedAt"],
+                    "priority": item["priority"],
+                    "channels": item["channels"],
+                }
+                for item in records[:100]
+            ],
+        }, None)
+
+    def _validate_pix_refund_event(
+        self,
+        event: object,
+        customer_id: str,
+        event_number: int,
+    ) -> dict[str, object]:
+        event_fields = {
+            "schemaVersion",
+            "eventType",
+            "notificationId",
+            "recipientId",
+            "channels",
+            "priority",
+            "sourceDigest",
+            "payload",
+        }
+        if not isinstance(event, dict) or set(event) != event_fields:
+            raise ValueError(
+                f"PIX refund event {event_number} has an unsupported shape"
+            )
+        if event.get("schemaVersion") != "1.0":
+            raise ValueError(
+                f"PIX refund event {event_number} has an unsupported schema"
+            )
+        if event.get("eventType") != "PIX_MED_REFUND_STATUS_V1":
+            raise ValueError(
+                f"PIX refund event {event_number} has an unsupported event type"
+            )
+        recipient = self._bounded_text(
+            event.get("recipientId"),
+            "refund recipient",
+            128,
+        )
+        if recipient != customer_id:
+            raise ValueError(
+                f"PIX refund event {event_number} belongs to another customer"
+            )
+        notification_id = self._bounded_text(
+            event.get("notificationId"),
+            "refund notification id",
+            160,
+        )
+        priority = event.get("priority")
+        if not isinstance(priority, str) or priority not in {"NORMAL", "CRITICAL"}:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid priority"
+            )
+        channels = self._text_list(
+            event.get("channels"),
+            "refund channels",
+        )
+        if len(channels) != len(set(channels)):
+            raise ValueError(
+                f"PIX refund event {event_number} has duplicate channels"
+            )
+        payload = event.get("payload")
+        payload_fields = {
+            "event",
+            "transactionId",
+            "refundId",
+            "amount",
+            "status",
+            "reason",
+            "protocol",
+            "processedAt",
+        }
+        if not isinstance(payload, dict) or set(payload) != payload_fields:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid payload"
+            )
+        if payload.get("event") != "PIX_MED_REFUND_STATUS":
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid payload type"
+            )
+        transaction_id = self._bounded_text(
+            payload.get("transactionId"),
+            "refund transaction id",
+            128,
+        )
+        refund_id = self._bounded_text(
+            payload.get("refundId"),
+            "refund id",
+            128,
+        )
+        if notification_id != f"pix-med-refund:{refund_id}":
+            raise ValueError(
+                f"PIX refund event {event_number} has a mismatched notification id"
+            )
+        amount = self._refund_amount(payload.get("amount"), event_number)
+        status = payload.get("status")
+        if not isinstance(status, str) or status not in {
+            "ACCEPTED",
+            "PROCESSING",
+            "REJECTED",
+            "COMPLETED",
+        }:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid status"
+            )
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or reason not in {
+            "FRAUD",
+            "OPERATIONAL_FAILURE",
+        }:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid reason"
+            )
+        protocol = payload.get("protocol")
+        if protocol is not None:
+            if (
+                not isinstance(protocol, str)
+                or protocol != protocol.strip()
+                or len(protocol) > 128
+            ):
+                raise ValueError(
+                    f"PIX refund event {event_number} has an invalid protocol"
+                )
+        processed_at = self._parse_refund_timestamp(
+            payload.get("processedAt"),
+            event_number,
+        )
+        expected_channels, expected_priority = self._refund_policy(
+            reason,
+            status,
+            Decimal(amount),
+        )
+        if channels != expected_channels or priority != expected_priority:
+            raise ValueError(
+                f"PIX refund event {event_number} has an inconsistent channel policy"
+            )
+        source_digest = self._bounded_text(
+            event.get("sourceDigest"),
+            "refund source digest",
+            64,
+        )
+        if re.fullmatch(r"[a-f0-9]{64}", source_digest) is None:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid source digest"
+            )
+        expected_digest = self._pix_refund_digest(
+            event,
+            payload,
+            channels,
+            priority,
+        )
+        if not hmac.compare_digest(source_digest, expected_digest):
+            raise ValueError(
+                f"PIX refund event {event_number} source digest does not match"
+            )
+        return {
+            "notificationId": notification_id,
+            "sourceDigest": source_digest,
+            "refundId": refund_id,
+            "transactionId": transaction_id,
+            "amount": amount,
+            "status": status,
+            "reason": reason,
+            "protocol": protocol,
+            "processedAt": processed_at,
+            "priority": priority,
+            "channels": channels,
+        }
+
+    def _refund_policy(
+        self,
+        reason: str,
+        status: str,
+        amount: Decimal,
+    ) -> tuple[list[str], str]:
+        channels = ["push"]
+        if status != "PROCESSING" or reason == "FRAUD":
+            channels.append("email")
+        if (
+            reason == "FRAUD"
+            or status == "REJECTED"
+            or amount >= Decimal("5000.00")
+        ):
+            channels.append("sms")
+        if status == "REJECTED":
+            channels.append("webhook")
+        priority = (
+            "CRITICAL"
+            if reason == "FRAUD"
+            or status == "REJECTED"
+            or amount >= Decimal("5000.00")
+            else "NORMAL"
+        )
+        return channels, priority
+
+    def _pix_refund_digest(
+        self,
+        event: dict[str, object],
+        payload: dict[str, object],
+        channels: list[str],
+        priority: str,
+    ) -> str:
+        values = (
+            event["schemaVersion"],
+            event["eventType"],
+            event["notificationId"],
+            event["recipientId"],
+            ",".join(channels),
+            priority,
+            payload["event"],
+            payload["transactionId"],
+            payload["refundId"],
+            payload["amount"],
+            payload["status"],
+            payload["reason"],
+            "" if payload["protocol"] is None else payload["protocol"],
+            payload["processedAt"],
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in values
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _refund_amount(self, value: object, event_number: int) -> str:
+        if not isinstance(value, str):
+            raise ValueError(
+                f"PIX refund event {event_number} amount must be a string"
+            )
+        try:
+            amount = Decimal(value)
+            canonical = format(
+                amount.quantize(_CENT, rounding=ROUND_HALF_UP),
+                ".2f",
+            )
+        except (InvalidOperation, ValueError):
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid amount"
+            ) from None
+        if (
+            not amount.is_finite()
+            or amount <= 0
+            or amount.as_tuple().exponent < -2
+            or canonical != value
+        ):
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid amount"
+            )
+        return canonical
+
+    def _parse_refund_timestamp(
+        self,
+        value: object,
+        event_number: int,
+    ) -> str:
+        if not isinstance(value, str) or len(value) > 64:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid timestamp"
+            )
+        try:
+            timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid timestamp"
+            ) from None
+        if timestamp.tzinfo is None:
+            raise ValueError(
+                f"PIX refund event {event_number} timestamp has no timezone"
+            )
+        return timestamp.astimezone(timezone.utc).isoformat()
+
+    def _bounded_text(self, value: object, field: str, maximum: int) -> str:
+        text = self._text(value, field)
+        if text != value or len(text) > maximum:
+            raise ValueError(f"{field} exceeds the contract limit")
+        return text
+
     def _money(self, value: object, field: str) -> str:
         try:
             amount = Decimal(str(value))
@@ -192,6 +561,4 @@ class MobileHomeAggregator:
         ]
 
     def _now(self) -> str:
-        from datetime import datetime, timezone
-
         return datetime.now(timezone.utc).isoformat()
