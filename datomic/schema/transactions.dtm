@@ -1,4 +1,233 @@
+{:db/ident :customer/id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/identity
+ :db.install/_attribute :db.part/db}
+{:db/ident :customer/created-at
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/identity
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/customer
+ :db/valueType :db.type/ref
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/agencia
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/numero
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/saldo
+ :db/valueType :db.type/bigdec
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/status
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :account/criado-em
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
 {:db/ident :transaction/id
  :db/valueType :db.type/string
  :db/cardinality :db.cardinality/one
- :db/unique :db.unique/identity}
+ :db/unique :db.unique/identity
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/core-id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/value
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/conta-origem
+ :db/valueType :db.type/ref
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/conta-destino
+ :db/valueType :db.type/ref
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/valor
+ :db/valueType :db.type/bigdec
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/tipo
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/status
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/descricao
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/nosso-numero
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/codigo-barras
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/emprestimo-id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/parcela-id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/cartao-id
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/fatura-id
+ :db/valueType :db.type/uuid
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/chave-idempotencia
+ :db/valueType :db.type/uuid
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/value
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/criado-em
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/settlement-id
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/reversal-of
+ :db/valueType :db.type/ref
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/id
+ :db/valueType :db.type/uuid
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/identity
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/schema-version
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/transaction-id
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/rail
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/amount
+ :db/valueType :db.type/bigdec
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/settled-at
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/reference-date
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/source-digest
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/aggregate-id
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/sequence
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/type
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/payload
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/occurred-at
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :event/processed-at
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/id
+ :db/valueType :db.type/uuid
+ :db/cardinality :db.cardinality/one
+ :db/unique :db.unique/identity
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/event
+ :db/valueType :db.type/ref
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/topic
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/status
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/attempts
+ :db/valueType :db.type/long
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/available-at
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/published-at
+ :db/valueType :db.type/instant
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
+{:db/ident :outbox/last-error
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db.install/_attribute :db.part/db}
