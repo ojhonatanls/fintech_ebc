@@ -19,12 +19,18 @@ public class OutboxEventService {
 
     private static final int TAMANHO_LOTE = 50;
     private static final int DURACAO_LEASE_SEGUNDOS = 60;
+    private static final int MAXIMO_TENTATIVAS = 12;
+    private static final int MAXIMO_DETALHE = 500;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final OutboxEventRepository outboxRepository;
+    private final OutboxEventAttemptRepository attemptRepository;
 
-    public OutboxEventService(OutboxEventRepository outboxRepository) {
+    public OutboxEventService(
+            OutboxEventRepository outboxRepository,
+            OutboxEventAttemptRepository attemptRepository) {
         this.outboxRepository = outboxRepository;
+        this.attemptRepository = attemptRepository;
     }
 
     @Transactional
@@ -32,6 +38,9 @@ public class OutboxEventService {
         if (eventType == null || eventType.isBlank() || aggregateId == null
                 || payload == null || payload.isBlank()) {
             throw new IllegalArgumentException("Evento da outbox incompleto");
+        }
+        if (eventType.length() > 100 || aggregateId <= 0) {
+            throw new IllegalArgumentException("Evento da outbox fora do limite permitido");
         }
 
         LocalDateTime agora = LocalDateTime.now();
@@ -42,6 +51,7 @@ public class OutboxEventService {
         evento.setPayload(payload);
         evento.setStatus(OutboxEvent.PENDENTE);
         evento.setAttempts(0);
+        evento.setReplayCount(0);
         evento.setAvailableAt(agora);
         evento.setCreatedAt(agora);
         return outboxRepository.save(evento);
@@ -74,34 +84,201 @@ public class OutboxEventService {
         List<OutboxEvent> eventos = outboxRepository.buscarPendentesParaProcessar(
                 agora, PageRequest.of(0, TAMANHO_LOTE));
         for (OutboxEvent evento : eventos) {
+            UUID leaseAnterior = evento.getLeaseToken();
+            if (OutboxEvent.PROCESSANDO.equals(evento.getStatus())) {
+                registrar(
+                        evento,
+                        OutboxEventAttempt.LEASE_RECOVERED,
+                        leaseAnterior,
+                        "outbox-recovery",
+                        "LEASE_EXPIRED");
+            }
+            UUID leaseToken = UUID.randomUUID();
             evento.setStatus(OutboxEvent.PROCESSANDO);
             evento.setAttempts(evento.getAttempts() + 1);
+            evento.setLeaseToken(leaseToken);
             evento.setLeaseUntil(agora.plusSeconds(DURACAO_LEASE_SEGUNDOS));
+            registrar(
+                    evento,
+                    OutboxEventAttempt.RESERVED,
+                    leaseToken,
+                    "outbox-publisher",
+                    null);
         }
         return eventos;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void marcarPublicado(UUID eventoId) {
-        OutboxEvent evento = outboxRepository.findById(eventoId)
-                .orElseThrow(() -> new IllegalStateException("Evento outbox nao encontrado"));
+    public void marcarPublicado(UUID eventoId, UUID leaseToken) {
+        LocalDateTime agora = LocalDateTime.now();
+        OutboxEvent evento = buscarBloqueado(eventoId);
+        validarLease(evento, leaseToken, agora);
         evento.setStatus(OutboxEvent.PUBLICADO);
-        evento.setPublishedAt(LocalDateTime.now());
+        evento.setPublishedAt(agora);
         evento.setLeaseUntil(null);
+        evento.setLeaseToken(null);
+        evento.setDeadLetteredAt(null);
         evento.setLastError(null);
         outboxRepository.save(evento);
+        registrar(
+                evento,
+                OutboxEventAttempt.PUBLISHED,
+                leaseToken,
+                "outbox-publisher",
+                null);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void reagendar(UUID eventoId, String tipoFalha) {
-        OutboxEvent evento = outboxRepository.findById(eventoId)
-                .orElseThrow(() -> new IllegalStateException("Evento outbox nao encontrado"));
-        long expoente = Math.min(Math.max(evento.getAttempts() - 1L, 0L), 10L);
-        long atrasoSegundos = Math.min(3600L, 5L * (1L << expoente));
-        evento.setStatus(OutboxEvent.PENDENTE);
-        evento.setAvailableAt(LocalDateTime.now().plusSeconds(atrasoSegundos));
+    public void reagendar(UUID eventoId, UUID leaseToken, String tipoFalha) {
+        LocalDateTime agora = LocalDateTime.now();
+        String erro = normalizarDetalhe(tipoFalha, "tipoFalha");
+        OutboxEvent evento = buscarBloqueado(eventoId);
+        validarLease(evento, leaseToken, agora);
         evento.setLeaseUntil(null);
-        evento.setLastError(tipoFalha);
+        evento.setLeaseToken(null);
+        evento.setLastError(erro);
+        if (evento.getAttempts() >= MAXIMO_TENTATIVAS) {
+            evento.setStatus(OutboxEvent.DEAD_LETTER);
+            evento.setDeadLetteredAt(agora);
+            outboxRepository.save(evento);
+            registrar(
+                    evento,
+                    OutboxEventAttempt.DEAD_LETTERED,
+                    leaseToken,
+                    "outbox-publisher",
+                    erro);
+            return;
+        }
+        evento.setStatus(OutboxEvent.PENDENTE);
+        evento.setAvailableAt(agora.plusSeconds(atrasoPara(evento.getAttempts())));
         outboxRepository.save(evento);
+        registrar(
+                evento,
+                OutboxEventAttempt.RETRY_SCHEDULED,
+                leaseToken,
+                "outbox-publisher",
+                erro);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public OutboxEvent reprocessar(
+            UUID eventoId,
+            String operadorId,
+            String motivo) {
+        String operador = normalizarOperador(operadorId);
+        String detalhe = normalizarDetalhe(motivo, "motivo");
+        LocalDateTime agora = LocalDateTime.now();
+        OutboxEvent evento = buscarBloqueado(eventoId);
+        if (!OutboxEvent.DEAD_LETTER.equals(evento.getStatus())) {
+            throw new IllegalStateException(
+                    "Somente eventos em dead-letter podem ser reprocessados");
+        }
+        evento.setStatus(OutboxEvent.PENDENTE);
+        evento.setAttempts(0);
+        evento.setReplayCount(evento.getReplayCount() + 1);
+        evento.setAvailableAt(agora);
+        evento.setLeaseUntil(null);
+        evento.setLeaseToken(null);
+        evento.setDeadLetteredAt(null);
+        evento.setPublishedAt(null);
+        evento.setLastError(null);
+        outboxRepository.save(evento);
+        registrar(
+                evento,
+                OutboxEventAttempt.REPLAYED,
+                null,
+                operador,
+                detalhe);
+        return evento;
+    }
+
+    @Transactional(readOnly = true)
+    public List<OutboxEvent> listarDeadLetters(int limite) {
+        if (limite < 1 || limite > 500) {
+            throw new IllegalArgumentException("limite deve estar entre 1 e 500");
+        }
+        return outboxRepository.findByStatusOrderByDeadLetteredAtAsc(
+                OutboxEvent.DEAD_LETTER,
+                PageRequest.of(0, limite)).getContent();
+    }
+
+    @Transactional(readOnly = true)
+    public List<OutboxEventAttempt> historico(UUID eventoId) {
+        if (eventoId == null || !outboxRepository.existsById(eventoId)) {
+            throw new IllegalStateException("Evento outbox nao encontrado");
+        }
+        return attemptRepository.findByEventIdOrderByIdAsc(eventoId);
+    }
+
+    @Transactional(readOnly = true)
+    public OutboxQueueSnapshot resumoFila() {
+        return new OutboxQueueSnapshot(
+                outboxRepository.countByStatus(OutboxEvent.PENDENTE),
+                outboxRepository.countByStatus(OutboxEvent.PROCESSANDO),
+                outboxRepository.countByStatus(OutboxEvent.PUBLICADO),
+                outboxRepository.countByStatus(OutboxEvent.DEAD_LETTER));
+    }
+
+    private OutboxEvent buscarBloqueado(UUID eventoId) {
+        if (eventoId == null) {
+            throw new IllegalArgumentException("Identificador de evento obrigatorio");
+        }
+        return outboxRepository.buscarPorIdComBloqueio(eventoId)
+                .orElseThrow(() -> new IllegalStateException("Evento outbox nao encontrado"));
+    }
+
+    private void validarLease(
+            OutboxEvent evento,
+            UUID leaseToken,
+            LocalDateTime agora) {
+        if (leaseToken == null
+                || !OutboxEvent.PROCESSANDO.equals(evento.getStatus())
+                || !leaseToken.equals(evento.getLeaseToken())
+                || evento.getLeaseUntil() == null
+                || !evento.getLeaseUntil().isAfter(agora)) {
+            throw new IllegalStateException(
+                    "Lease do evento expirou ou pertence a outro processamento");
+        }
+    }
+
+    private long atrasoPara(int tentativas) {
+        long expoente = Math.min(Math.max(tentativas - 1L, 0L), 10L);
+        return Math.min(3600L, 5L * (1L << expoente));
+    }
+
+    private void registrar(
+            OutboxEvent evento,
+            String outcome,
+            UUID leaseToken,
+            String actorId,
+            String detail) {
+        OutboxEventAttempt attempt = new OutboxEventAttempt();
+        attempt.setEventId(evento.getId());
+        attempt.setAttemptNumber(evento.getAttempts());
+        attempt.setLeaseToken(leaseToken);
+        attempt.setOutcome(outcome);
+        attempt.setActorId(actorId);
+        attempt.setDetail(detail);
+        attempt.setOccurredAt(LocalDateTime.now());
+        attemptRepository.save(attempt);
+    }
+
+    private String normalizarOperador(String operadorId) {
+        if (operadorId == null || operadorId.isBlank()
+                || operadorId.trim().length() > 100) {
+            throw new IllegalArgumentException("operadorId invalido");
+        }
+        return operadorId.trim();
+    }
+
+    private String normalizarDetalhe(String detalhe, String campo) {
+        if (detalhe == null || detalhe.isBlank()) {
+            throw new IllegalArgumentException(campo + " obrigatorio");
+        }
+        String normalizado = detalhe.trim();
+        if (normalizado.length() > MAXIMO_DETALHE) {
+            return normalizado.substring(0, MAXIMO_DETALHE);
+        }
+        return normalizado;
     }
 }
