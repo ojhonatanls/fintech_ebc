@@ -56,6 +56,19 @@ public class CardAuthorizationService {
         return riskOrchestrator.authorize(request, riskAssessment);
     }
 
+    public CardRiskAuthorizationOrchestrator.AuthorizationResult authorizeAndPublishAnalytics(
+            CardRiskAuthorizationOrchestrator.RiskAuthorizationRequest request,
+            CardRiskAuthorizationOrchestrator.RiskAssessmentContract riskAssessment,
+            CardAuthorizationAnalyticsPublisher analyticsPublisher) {
+        Objects.requireNonNull(
+                analyticsPublisher,
+                "O publicador de analytics deve ser informado.");
+        CardRiskAuthorizationOrchestrator.AuthorizationResult result =
+                riskOrchestrator.authorize(request, riskAssessment);
+        analyticsPublisher.publish(request, result);
+        return result;
+    }
+
     public record AuthorizationRequest(
             String cardToken,
             BigDecimal amount,
