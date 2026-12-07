@@ -140,6 +140,7 @@ class NotificationDispatcherWorker:
         self._sleep = sleep
         self._jitter = jitter or (lambda delay: random.uniform(0.0, delay * 0.2))
         self._completed: dict[tuple[str, Channel], ChannelDelivery] = {}
+        self._inflight: dict[tuple[str, Channel], threading.Event] = {}
         self._lock = threading.RLock()
 
     def dispatch(self, notification: Notification) -> DispatchResult:
@@ -147,21 +148,42 @@ class NotificationDispatcherWorker:
         deliveries = []
         for channel in notification.channels:
             key = (notification.notification_id, channel)
-            with self._lock:
-                completed = self._completed.get(key)
-            if completed is not None:
-                deliveries.append(ChannelDelivery(
-                    channel,
-                    DeliveryStatus.SKIPPED if completed.status is DeliveryStatus.DELIVERED
-                    else completed.status,
-                    completed.attempts,
-                ))
-                continue
-            delivery = self._dispatch_channel(notification, channel)
-            deliveries.append(delivery)
-            if delivery.status is DeliveryStatus.DELIVERED:
+            while True:
                 with self._lock:
-                    self._completed[key] = delivery
+                    completed = self._completed.get(key)
+                    if completed is not None:
+                        deliveries.append(ChannelDelivery(
+                            channel,
+                            DeliveryStatus.SKIPPED
+                            if completed.status is DeliveryStatus.DELIVERED
+                            else completed.status,
+                            completed.attempts,
+                        ))
+                        break
+                    in_flight = self._inflight.get(key)
+                    if in_flight is None:
+                        in_flight = threading.Event()
+                        self._inflight[key] = in_flight
+                        owns_dispatch = True
+                    else:
+                        owns_dispatch = False
+
+                if not owns_dispatch:
+                    in_flight.wait()
+                    continue
+
+                try:
+                    delivery = self._dispatch_channel(notification, channel)
+                    deliveries.append(delivery)
+                    if delivery.status is DeliveryStatus.DELIVERED:
+                        with self._lock:
+                            self._completed[key] = delivery
+                    break
+                finally:
+                    with self._lock:
+                        if self._inflight.get(key) is in_flight:
+                            del self._inflight[key]
+                        in_flight.set()
         return DispatchResult(notification.notification_id, tuple(deliveries))
 
     def dispatch_pix_med_refund_event(
