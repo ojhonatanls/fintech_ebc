@@ -97,20 +97,26 @@ class TenantShardRouter:
     def preview_route(self, tenant_id: str) -> TenantRouteDecision:
         tenant_key = self._required_text(tenant_id, "tenant_id")
         tenant = self._resolve_tenant(tenant_key)
-        preferred = (
-            None
-            if tenant.preferred_shard is None
-            else self._required_text(tenant.preferred_shard, "preferred_shard")
+        return self._route_decisions((tenant,))[0]
+
+    def preview_routes(
+        self,
+        tenant_ids: Iterable[str],
+    ) -> tuple[TenantRouteDecision, ...]:
+        if tenant_ids is None:
+            raise ValueError("tenant_ids are required")
+        try:
+            tenant_iterator = iter(tenant_ids)
+        except TypeError:
+            raise TypeError("tenant_ids must be iterable") from None
+        identifiers = tuple(
+            self._required_text(tenant_id, "tenant_id")
+            for tenant_id in tenant_iterator
         )
-        node, generation = self._ring.locate_preferred(
-            tenant.shard_key,
-            preferred,
-        )
-        return TenantRouteDecision(
-            tenant_key,
-            node.node_id,
-            generation,
-        )
+        if len(identifiers) != len(set(identifiers)):
+            raise ValueError("tenant identifiers must be unique in a route batch")
+        tenants = tuple(self._resolve_tenant(tenant_id) for tenant_id in identifiers)
+        return self._route_decisions(tenants)
 
     def release(self, target: ShardTarget) -> None:
         if not isinstance(target, ShardTarget):
@@ -153,6 +159,19 @@ class TenantShardRouter:
         if preferred_node is None:
             return nodes
         return (preferred_node,) + tuple(node for node in nodes if node.node_id != preferred)
+
+    def _route_decisions(
+        self,
+        tenants: tuple[Tenant, ...],
+    ) -> tuple[TenantRouteDecision, ...]:
+        locations = self._ring.locate_preferred_many(tuple(
+            (tenant.shard_key, tenant.preferred_shard)
+            for tenant in tenants
+        ))
+        return tuple(
+            TenantRouteDecision(tenant.tenant_id, node.node_id, generation)
+            for tenant, (node, generation) in zip(tenants, locations)
+        )
 
     def _preferred_or_hashed(
         self, shard_key: str, preferred_shard: str | None
