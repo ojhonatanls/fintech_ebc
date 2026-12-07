@@ -1,4 +1,4 @@
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -6,6 +6,7 @@ from enum import Enum
 import hashlib
 import hmac
 import json
+import math
 import random
 import re
 import threading
@@ -80,6 +81,176 @@ class DispatchResult:
         )
 
 
+@dataclass(frozen=True)
+class CompletedDeliveryCacheStatistics:
+    entry_count: int
+    maximum_entries: int
+    retention_seconds: float
+    hits: int
+    misses: int
+    writes: int
+    expirations: int
+    evictions: int
+
+    def as_dict(self) -> dict[str, int | float]:
+        return {
+            "entryCount": self.entry_count,
+            "maximumEntries": self.maximum_entries,
+            "retentionSeconds": self.retention_seconds,
+            "hits": self.hits,
+            "misses": self.misses,
+            "writes": self.writes,
+            "expirations": self.expirations,
+            "evictions": self.evictions,
+        }
+
+
+@dataclass(frozen=True)
+class _CompletedDeliveryEntry:
+    delivery: ChannelDelivery
+    expires_at: float
+
+
+@dataclass
+class _DispatchFlight:
+    event: threading.Event = field(default_factory=threading.Event)
+    result: ChannelDelivery | None = None
+
+
+class CompletedDeliveryCache:
+    def __init__(
+        self,
+        maximum_entries: int = 10_000,
+        retention_seconds: float = 86_400.0,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        if (
+            isinstance(maximum_entries, bool)
+            or not isinstance(maximum_entries, int)
+            or maximum_entries < 1
+        ):
+            raise ValueError("maximum_entries must be a positive integer")
+        if (
+            isinstance(retention_seconds, bool)
+            or not isinstance(retention_seconds, (int, float))
+        ):
+            raise ValueError("retention_seconds must be finite and positive")
+        try:
+            normalized_retention = float(retention_seconds)
+        except OverflowError:
+            raise ValueError(
+                "retention_seconds must be finite and positive"
+            ) from None
+        if not math.isfinite(normalized_retention) or normalized_retention <= 0:
+            raise ValueError("retention_seconds must be finite and positive")
+        if not callable(clock):
+            raise TypeError("clock must be callable")
+        self._maximum_entries = maximum_entries
+        self._retention_seconds = normalized_retention
+        self._clock = clock
+        self._entries: OrderedDict[
+            tuple[str, Channel],
+            _CompletedDeliveryEntry,
+        ] = OrderedDict()
+        self._hits = 0
+        self._misses = 0
+        self._writes = 0
+        self._expirations = 0
+        self._evictions = 0
+        self._lock = threading.RLock()
+
+    def get(self, key: tuple[str, Channel]) -> ChannelDelivery | None:
+        normalized_key = self._key(key)
+        with self._lock:
+            entry = self._entries.get(normalized_key)
+            if entry is None:
+                self._misses += 1
+                return None
+            now = self._now()
+            if entry.expires_at <= now:
+                del self._entries[normalized_key]
+                self._expirations += 1
+                self._misses += 1
+                return None
+            self._entries.move_to_end(normalized_key)
+            self._hits += 1
+            return entry.delivery
+
+    def remember(
+        self,
+        key: tuple[str, Channel],
+        delivery: ChannelDelivery,
+    ) -> None:
+        normalized_key = self._key(key)
+        if not isinstance(delivery, ChannelDelivery):
+            raise TypeError("delivery must be a ChannelDelivery")
+        if delivery.channel is not normalized_key[1]:
+            raise ValueError("delivery channel does not match cache key")
+        if delivery.status is not DeliveryStatus.DELIVERED:
+            raise ValueError("only delivered results can be cached")
+        with self._lock:
+            now = self._now()
+            expires_at = now + self._retention_seconds
+            if not math.isfinite(expires_at):
+                raise ValueError("cache expiration time must be finite")
+            self._entries[normalized_key] = _CompletedDeliveryEntry(
+                delivery,
+                expires_at,
+            )
+            self._entries.move_to_end(normalized_key)
+            self._writes += 1
+            while len(self._entries) > self._maximum_entries:
+                self._entries.popitem(last=False)
+                self._evictions += 1
+
+    def discard(self, key: tuple[str, Channel]) -> bool:
+        normalized_key = self._key(key)
+        with self._lock:
+            return self._entries.pop(normalized_key, None) is not None
+
+    def statistics(self) -> CompletedDeliveryCacheStatistics:
+        with self._lock:
+            return CompletedDeliveryCacheStatistics(
+                len(self._entries),
+                self._maximum_entries,
+                self._retention_seconds,
+                self._hits,
+                self._misses,
+                self._writes,
+                self._expirations,
+                self._evictions,
+            )
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def _key(self, value: tuple[str, Channel]) -> tuple[str, Channel]:
+        if not isinstance(value, tuple) or len(value) != 2:
+            raise TypeError("cache key must be a notification and channel pair")
+        notification_id, channel = value
+        if not isinstance(notification_id, str) or not notification_id.strip():
+            raise ValueError("cache notification id must be non-empty text")
+        if not isinstance(channel, Channel):
+            raise TypeError("cache channel must be a Channel")
+        return notification_id, channel
+
+    def _now(self) -> float:
+        value = self._clock()
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            raise ValueError("cache clock must return a finite number")
+        try:
+            normalized = float(value)
+        except OverflowError:
+            raise ValueError("cache clock must return a finite number") from None
+        if not math.isfinite(normalized):
+            raise ValueError("cache clock must return a finite number")
+        return normalized
+
+
 class NotificationProvider(Protocol):
     def send(self, notification: Notification) -> ProviderResponse:
         ...
@@ -127,6 +298,7 @@ class NotificationDispatcherWorker:
         max_delay_seconds: float = 8.0,
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[float], float] | None = None,
+        completed_cache: CompletedDeliveryCache | None = None,
     ):
         if not isinstance(max_retries, int) or max_retries < 0:
             raise ValueError("max_retries must be a non-negative integer")
@@ -139,8 +311,17 @@ class NotificationDispatcherWorker:
         self._max_delay = max_delay_seconds
         self._sleep = sleep
         self._jitter = jitter or (lambda delay: random.uniform(0.0, delay * 0.2))
-        self._completed: dict[tuple[str, Channel], ChannelDelivery] = {}
-        self._inflight: dict[tuple[str, Channel], threading.Event] = {}
+        if completed_cache is not None and not isinstance(
+            completed_cache,
+            CompletedDeliveryCache,
+        ):
+            raise TypeError("completed_cache must be a CompletedDeliveryCache")
+        self._completed = (
+            completed_cache
+            if completed_cache is not None
+            else CompletedDeliveryCache()
+        )
+        self._inflight: dict[tuple[str, Channel], _DispatchFlight] = {}
         self._lock = threading.RLock()
 
     def dispatch(self, notification: Notification) -> DispatchResult:
@@ -162,29 +343,49 @@ class NotificationDispatcherWorker:
                         break
                     in_flight = self._inflight.get(key)
                     if in_flight is None:
-                        in_flight = threading.Event()
+                        in_flight = _DispatchFlight()
                         self._inflight[key] = in_flight
                         owns_dispatch = True
                     else:
                         owns_dispatch = False
 
                 if not owns_dispatch:
-                    in_flight.wait()
+                    in_flight.event.wait()
+                    if (
+                        in_flight.result is not None
+                        and in_flight.result.status is DeliveryStatus.DELIVERED
+                    ):
+                        deliveries.append(ChannelDelivery(
+                            channel,
+                            DeliveryStatus.SKIPPED,
+                            in_flight.result.attempts,
+                        ))
+                        break
                     continue
 
                 try:
                     delivery = self._dispatch_channel(notification, channel)
+                    in_flight.result = delivery
                     deliveries.append(delivery)
                     if delivery.status is DeliveryStatus.DELIVERED:
-                        with self._lock:
-                            self._completed[key] = delivery
+                        self._completed.remember(key, delivery)
                     break
                 finally:
                     with self._lock:
                         if self._inflight.get(key) is in_flight:
                             del self._inflight[key]
-                        in_flight.set()
+                        in_flight.event.set()
         return DispatchResult(notification.notification_id, tuple(deliveries))
+
+    def completed_cache_statistics(self) -> CompletedDeliveryCacheStatistics:
+        return self._completed.statistics()
+
+    def clear_completed_delivery(
+        self,
+        notification_id: str,
+        channel: Channel,
+    ) -> bool:
+        return self._completed.discard((notification_id, channel))
 
     def dispatch_pix_med_refund_event(
         self,
