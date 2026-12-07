@@ -231,6 +231,31 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
             payload["generatedAt"],
         )
 
+    def test_assessment_payload_matches_card_authorization_contract(self):
+        report = self.orchestrator.evaluate_batch([self.case("CARD-1001")])
+
+        payload = json.loads(report.to_json())
+        assessment = payload["assessments"][0]
+
+        self.assertEqual("1.0", payload["schemaVersion"])
+        self.assertEqual(
+            {
+                "transactionId",
+                "decision",
+                "score",
+                "reason",
+                "factors",
+                "alertTypes",
+                "requiresManualReview",
+            },
+            set(assessment),
+        )
+        self.assertEqual("CARD-1001", assessment["transactionId"])
+        self.assertEqual("APPROVE", assessment["decision"])
+        self.assertEqual("CLEAR", assessment["reason"])
+        self.assertEqual(0, assessment["score"])
+        self.assertFalse(assessment["requiresManualReview"])
+
     def test_reason_and_alert_type_counts_are_deterministic(self):
         payment = self.payment(
             "PIX-1001",
