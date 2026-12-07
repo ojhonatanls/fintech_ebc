@@ -2,9 +2,11 @@ package br.com.ebc.pix.engine;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Objects;
 
 public class PixLimitCalculatorService {
@@ -47,16 +49,31 @@ public class PixLimitCalculatorService {
                     restanteDiario, restanteNoturno);
         }
 
-        LocalTime horaLocal = instante.atZoneSameInstant(fusoHorario).toLocalTime();
-        if (horarioNoturno(horaLocal) && valorPix.compareTo(restanteNoturno) > 0) {
+        boolean periodoNoturno = isNightPeriod(instante);
+        if (periodoNoturno && valorPix.compareTo(restanteNoturno) > 0) {
             return new LimitDecision(false, LimitReason.NIGHT_LIMIT_EXCEEDED,
                     restanteDiario, restanteNoturno);
         }
 
         return new LimitDecision(true, LimitReason.APPROVED,
-                restanteDiario.subtract(valorPix), horarioNoturno(horaLocal)
+                restanteDiario.subtract(valorPix), periodoNoturno
                 ? restanteNoturno.subtract(valorPix)
                 : restanteNoturno);
+    }
+
+    public boolean isNightPeriod(OffsetDateTime instante) {
+        Objects.requireNonNull(instante, "O instante da operação é obrigatório.");
+        LocalTime horaLocal = instante.atZoneSameInstant(fusoHorario).toLocalTime();
+        return horarioNoturno(horaLocal);
+    }
+
+    public LocalDate nightWindowDate(OffsetDateTime instante) {
+        Objects.requireNonNull(instante, "O instante da operação é obrigatório.");
+        ZonedDateTime horarioLocal = instante.atZoneSameInstant(fusoHorario);
+        LocalDate dataLocal = horarioLocal.toLocalDate();
+        return horarioLocal.toLocalTime().isBefore(FIM_NOTURNO)
+                ? dataLocal.minusDays(1)
+                : dataLocal;
     }
 
     private boolean horarioNoturno(LocalTime hora) {
