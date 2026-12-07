@@ -7,6 +7,11 @@ ebc:
     pix: ${PIX_SERVICE_URI:http://localhost:8080}
     credit: ${CREDIT_SERVICE_URI:http://localhost:8080}
     bff: ${BFF_SERVICE_URI:http://localhost:8083}
+  shards:
+    routing-enabled: ${EBC_SHARDS_ROUTING_ENABLED:false}
+    router-uri: ${EBC_SHARDS_ROUTER_URI:http://localhost:8090}
+    route-id: ${EBC_SHARDS_ROUTE_ID:ledger-service}
+    request-timeout: ${EBC_SHARDS_REQUEST_TIMEOUT:PT0.5S}
 
 spring:
   config:
