@@ -1,0 +1,25 @@
+{
+  "screenId": "mobile-home-v2",
+  "title": "Evolution Bank",
+  "components": [
+    {
+      "id": "total-balance",
+      "type": "balance",
+      "title": "Saldo total"
+    },
+    {
+      "id": "accounts",
+      "type": "account-list",
+      "title": "Contas",
+      "limit": 20,
+      "emptyLabel": "Nenhuma conta disponivel"
+    },
+    {
+      "id": "recent-transactions",
+      "type": "transaction-list",
+      "title": "Movimentacoes recentes",
+      "limit": 10,
+      "emptyLabel": "Nenhuma transacao disponivel"
+    }
+  ]
+}
