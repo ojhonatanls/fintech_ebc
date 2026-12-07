@@ -1,20 +1,33 @@
 package br.com.ebc.core.limite;
 
 import br.com.ebc.core.common.exception.BusinessException;
+import br.com.ebc.pix.engine.PixLimitCalculatorService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 
 @Service
 public class LimiteService {
 
     private static final BigDecimal LIMITE_DIARIO = new BigDecimal("20000.00");
+    private static final ZoneId FUSO_PIX = ZoneId.of("America/Sao_Paulo");
 
     @Autowired
     private LimiteDiarioRepository repo;
+
+    @Autowired
+    private LimiteNoturnoPixRepository limiteNoturnoRepository;
+
+    private final PixLimitCalculatorService pixLimitCalculator =
+            new PixLimitCalculatorService();
+    private Clock clock = Clock.system(FUSO_PIX);
 
     @Transactional
     public void consumir(Long contaId, BigDecimal valor) {
@@ -37,11 +50,88 @@ public class LimiteService {
         repo.save(l);
     }
 
+    @Transactional
+    public void consumirPix(Long contaId, BigDecimal valor) {
+        if (contaId == null || contaId <= 0) {
+            throw new BusinessException("Conta PIX invalida para consumo de limite.");
+        }
+        if (valor == null || valor.signum() <= 0
+                || valor.stripTrailingZeros().scale() > 2) {
+            throw new BusinessException("Valor PIX invalido para consumo de limite.");
+        }
+
+        OffsetDateTime instante = OffsetDateTime.now(clock);
+        LocalDate dataLocal = instante.atZoneSameInstant(FUSO_PIX).toLocalDate();
+        LimiteDiario limiteDiario = repo.findByContaIdAndData(contaId, dataLocal);
+        if (limiteDiario == null) {
+            limiteDiario = novoLimiteDiario(contaId, dataLocal);
+        }
+        BigDecimal totalDiario = limiteDiario.getTotal() == null
+                ? BigDecimal.ZERO.setScale(2)
+                : limiteDiario.getTotal();
+
+        boolean periodoNoturno = pixLimitCalculator.isNightPeriod(instante);
+        LimiteNoturnoPix limiteNoturno = null;
+        BigDecimal totalNoturno = BigDecimal.ZERO.setScale(2);
+        if (periodoNoturno) {
+            LocalDate dataJanela = pixLimitCalculator.nightWindowDate(instante);
+            limiteNoturno = limiteNoturnoRepository
+                    .findByContaIdAndDataJanela(contaId, dataJanela);
+            if (limiteNoturno == null) {
+                limiteNoturno = novoLimiteNoturno(contaId, dataJanela);
+            }
+            if (limiteNoturno.getTotal() != null) {
+                totalNoturno = limiteNoturno.getTotal();
+            }
+        }
+
+        PixLimitCalculatorService.LimitDecision decisao = pixLimitCalculator.calcular(
+                valor,
+                totalDiario,
+                totalNoturno,
+                instante);
+        if (!decisao.approved()) {
+            if (decisao.reason()
+                    == PixLimitCalculatorService.LimitReason.DAILY_LIMIT_EXCEEDED) {
+                throw new BusinessException("Limite diario PIX excedido.");
+            }
+            throw new BusinessException("Limite noturno PIX excedido.");
+        }
+
+        BigDecimal valorMonetario = valor.setScale(2, RoundingMode.UNNECESSARY);
+        limiteDiario.setTotal(totalDiario.add(valorMonetario));
+        repo.save(limiteDiario);
+        if (periodoNoturno) {
+            limiteNoturno.setTotal(totalNoturno.add(valorMonetario));
+            limiteNoturnoRepository.save(limiteNoturno);
+        }
+    }
+
     public BigDecimal restante(Long contaId) {
         LimiteDiario l = repo.findByContaIdAndData(contaId, LocalDate.now());
         if (l == null) {
             return LIMITE_DIARIO;
         }
         return LIMITE_DIARIO.subtract(l.getTotal());
+    }
+
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    private LimiteDiario novoLimiteDiario(Long contaId, LocalDate data) {
+        LimiteDiario limite = new LimiteDiario();
+        limite.setContaId(contaId);
+        limite.setData(data);
+        limite.setTotal(BigDecimal.ZERO.setScale(2));
+        return limite;
+    }
+
+    private LimiteNoturnoPix novoLimiteNoturno(Long contaId, LocalDate dataJanela) {
+        LimiteNoturnoPix limite = new LimiteNoturnoPix();
+        limite.setContaId(contaId);
+        limite.setDataJanela(dataJanela);
+        limite.setTotal(BigDecimal.ZERO.setScale(2));
+        return limite;
     }
 }
