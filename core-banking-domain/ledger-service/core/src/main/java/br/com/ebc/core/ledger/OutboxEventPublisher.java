@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.UUID;
 
 @Component
 public class OutboxEventPublisher {
@@ -31,6 +32,7 @@ public class OutboxEventPublisher {
     }
 
     private void publicar(OutboxEvent evento) {
+        UUID leaseToken = evento.getLeaseToken();
         try {
             CompletableFuture<?> publicacao = kafkaProducer.enviarTransacao(evento.getPayload());
             if (publicacao == null) {
@@ -39,10 +41,13 @@ public class OutboxEventPublisher {
             publicacao.whenComplete((resultado, falha) -> {
                 try {
                     if (falha == null) {
-                        outboxService.marcarPublicado(evento.getId());
+                        outboxService.marcarPublicado(evento.getId(), leaseToken);
                     } else {
                         logger.warn("Falha ao publicar evento outbox {}", evento.getId(), falha);
-                        outboxService.reagendar(evento.getId(), falha.getClass().getSimpleName());
+                        outboxService.reagendar(
+                                evento.getId(),
+                                leaseToken,
+                                falha.getClass().getSimpleName());
                     }
                 } catch (RuntimeException e) {
                     logger.error("Nao foi possivel atualizar o estado do evento outbox {}", evento.getId(), e);
@@ -50,7 +55,10 @@ public class OutboxEventPublisher {
             });
         } catch (RuntimeException e) {
             logger.warn("Falha ao iniciar publicacao do evento outbox {}", evento.getId(), e);
-            outboxService.reagendar(evento.getId(), e.getClass().getSimpleName());
+            outboxService.reagendar(
+                    evento.getId(),
+                    leaseToken,
+                    e.getClass().getSimpleName());
         }
     }
 }
