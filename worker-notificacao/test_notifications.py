@@ -1,6 +1,8 @@
-import unittest
 import hashlib
 import json
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from notification_dispatcher_worker import (
     Channel,
@@ -136,6 +138,54 @@ class NotificationDispatcherTest(unittest.TestCase):
             provider.sent == ["pix-med-refund:MED-2001"]
             for provider in providers.values()
         ))
+
+    def test_concurrent_dispatch_sends_a_notification_channel_once(self):
+        class BlockingProvider:
+            def __init__(self):
+                self.calls = 0
+                self.lock = threading.Lock()
+                self.first_send_started = threading.Event()
+                self.duplicate_send_started = threading.Event()
+                self.release_first_send = threading.Event()
+
+            def send(self, notification):
+                with self.lock:
+                    self.calls += 1
+                    call_number = self.calls
+                if call_number == 1:
+                    self.first_send_started.set()
+                    self.release_first_send.wait(timeout=2)
+                else:
+                    self.duplicate_send_started.set()
+                return ProviderResponse(True, f"push-receipt-{call_number}")
+
+        provider = BlockingProvider()
+        worker = NotificationDispatcherWorker(
+            {Channel.PUSH: provider},
+            max_retries=0,
+            sleep=lambda _: None,
+        )
+        notification = Notification(
+            "txn-notification-concurrent",
+            "customer-184",
+            (Channel.PUSH,),
+            {"event": "PIX_SETTLED", "transactionId": "PIX-7001"},
+        )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(worker.dispatch, notification)
+            self.assertTrue(provider.first_send_started.wait(timeout=1))
+            second = executor.submit(worker.dispatch, notification)
+            try:
+                self.assertFalse(provider.duplicate_send_started.wait(timeout=1))
+            finally:
+                provider.release_first_send.set()
+            first_result = first.result(timeout=2)
+            second_result = second.result(timeout=2)
+
+        self.assertTrue(first_result.successful)
+        self.assertEqual(DeliveryStatus.SKIPPED, second_result.deliveries[0].status)
+        self.assertEqual(1, provider.calls)
 
     def test_rejects_tampered_med_event_before_contacting_provider(self):
         provider = SuccessfulProvider("push")
