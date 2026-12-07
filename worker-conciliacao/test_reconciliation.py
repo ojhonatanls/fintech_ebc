@@ -229,6 +229,74 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         self.assertEqual(transaction_count, result.observed_count)
         self.assertEqual(Decimal("30.00"), result.observed_volume)
 
+    def test_reconciles_java_batch_at_maximum_supported_size(self):
+        transaction_count = 50000
+        settled_at = "2026-12-04T10:00"
+        transactions = [
+            {
+                "transaction_id": str(index),
+                "rail": "BOLETO",
+                "amount": "0.01",
+                "settled_at": settled_at,
+            }
+            for index in range(1, transaction_count + 1)
+        ]
+        canonical = "\n".join(
+            f"{item['transaction_id']}|{item['rail']}|{item['amount']}|"
+            f"{item['settled_at']}"
+            for item in transactions
+        )
+        report = self._regulatory_report(
+            transaction_count,
+            transaction_count,
+            "500.00",
+        )
+        report["rails"] = [
+            {
+                "rail": "BOLETO",
+                "transactionCount": transaction_count,
+                "settledCount": transaction_count,
+                "settledVolume": "500.00",
+                "reversedVolume": "0.00",
+            }
+        ]
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_BATCH_V1",
+            "batch_id": "EBC-BOLETO-20261204",
+            "reference_date": "2026-12-04",
+            "transactionCount": transaction_count,
+            "settledVolume": "500.00",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "rails": [
+                {
+                    "rail": "BOLETO",
+                    "transactionCount": transaction_count,
+                    "settledVolume": "500.00",
+                }
+            ],
+            "transactions": transactions,
+        }
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(transaction_count, result.observed_count)
+        self.assertEqual(Decimal("500.00"), result.observed_volume)
+
+    def test_rejects_java_batch_above_maximum_supported_size(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_BATCH_V1",
+            "batch_id": "EBC-OVERSIZED-20261204",
+            "reference_date": "2026-12-04",
+            "transactions": [{}] * 50001,
+        }
+
+        with self.assertRaisesRegex(ValueError, "exceeds the maximum transaction count"):
+            BacenReportReconciler().reconcile_events(report, [event])
+
     def test_reconciles_pix_and_ted_batch_without_divergences(self):
         reconciler = BatchReconciler()
         ledger = [
