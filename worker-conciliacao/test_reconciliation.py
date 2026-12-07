@@ -1,6 +1,8 @@
 import unittest
 from datetime import date
 from decimal import Decimal
+import hashlib
+import json
 
 from batch_reconciler import BatchReconciler
 from divergence_analyzer import DivergenceAnalyzer
@@ -45,6 +47,95 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         self.assertEqual(Decimal("200.00"), result.observed_volume)
         self.assertEqual("a" * 64, result.source_digest)
 
+    def test_consumes_java_ledger_outbox_event_and_validates_digest(self):
+        report = self._regulatory_report(1, 1, "100.00")
+        canonical = "1|PIX|100.00|2026-12-04T10:00"
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_V1",
+            "transaction_id": "1",
+            "rail": "PIX",
+            "amount": "100.00",
+            "settled_at": "2026-12-04T10:00",
+            "reference_date": "2026-12-04",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
+
+        result = BacenReportReconciler().reconcile_events(
+            report,
+            [json.dumps(event)],
+        )
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(1, result.observed_count)
+        self.assertEqual(Decimal("100.00"), result.observed_volume)
+
+        event["amount"] = "99.00"
+        with self.assertRaisesRegex(ValueError, "digest validation"):
+            BacenReportReconciler().reconcile_events(report, [event])
+
+    def test_consumes_java_settlement_batch_and_checks_rail_totals(self):
+        report = self._regulatory_report(2, 2, "100.00")
+        report["rails"] = [
+            {
+                "rail": "PIX",
+                "transactionCount": 1,
+                "settledCount": 1,
+                "settledVolume": "40.00",
+                "reversedVolume": "0.00",
+            },
+            {
+                "rail": "TED",
+                "transactionCount": 1,
+                "settledCount": 1,
+                "settledVolume": "60.00",
+                "reversedVolume": "0.00",
+            },
+        ]
+        transactions = [
+            {
+                "transaction_id": "2",
+                "rail": "TED",
+                "amount": "60.00",
+                "settled_at": "2026-12-04T11:00",
+            },
+            {
+                "transaction_id": "1",
+                "rail": "PIX",
+                "amount": "40.00",
+                "settled_at": "2026-12-04T10:00",
+            },
+        ]
+        canonical = "\n".join(
+            f"{item['transaction_id']}|{item['rail']}|{item['amount']}|"
+            f"{item['settled_at']}"
+            for item in sorted(transactions, key=lambda row: int(row["transaction_id"]))
+        )
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_BATCH_V1",
+            "batch_id": "EBC-SETTLE-20261204",
+            "reference_date": "2026-12-04",
+            "transactionCount": 2,
+            "settledVolume": "100.00",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "rails": [
+                {"rail": "PIX", "transactionCount": 1, "settledVolume": "40.00"},
+                {"rail": "TED", "transactionCount": 1, "settledVolume": "60.00"},
+            ],
+            "transactions": transactions,
+        }
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(2, result.observed_count)
+        self.assertEqual(Decimal("100.00"), result.observed_volume)
+
+        event["rails"][1]["settledVolume"] = "59.99"
+        with self.assertRaisesRegex(ValueError, "rail totals"):
+            BacenReportReconciler().reconcile_events(report, [event])
+
     def test_reports_count_and_volume_divergences_per_rail(self):
         report = self._regulatory_report(2, 2, "200.00")
         transactions = [
@@ -87,6 +178,56 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         self.assertTrue(result.is_reconciled)
         self.assertEqual(transaction_count, result.observed_count)
         self.assertEqual(Decimal("100.00"), result.observed_volume)
+
+    def test_reconciles_high_volume_java_settlement_event_stream(self):
+        transaction_count = 3000
+        report = self._regulatory_report(
+            transaction_count,
+            transaction_count,
+            "30.00",
+        )
+        report["rails"] = [
+            {
+                "rail": "PIX",
+                "transactionCount": transaction_count // 2,
+                "settledCount": transaction_count // 2,
+                "settledVolume": "15.00",
+                "reversedVolume": "0.00",
+            },
+            {
+                "rail": "TED",
+                "transactionCount": transaction_count // 2,
+                "settledCount": transaction_count // 2,
+                "settledVolume": "15.00",
+                "reversedVolume": "0.00",
+            },
+        ]
+        events = []
+        for index in range(1, transaction_count + 1):
+            transaction_id = str(index)
+            rail = "PIX" if index % 2 == 0 else "TED"
+            settled_at = "2026-12-04T10:00"
+            canonical = (
+                f"{transaction_id}|{rail}|0.01|{settled_at}"
+            )
+            events.append({
+                "schemaVersion": "1.0",
+                "eventType": "LEDGER_SETTLEMENT_V1",
+                "transaction_id": transaction_id,
+                "rail": rail,
+                "amount": "0.01",
+                "settled_at": settled_at,
+                "reference_date": "2026-12-04",
+                "sourceDigest": hashlib.sha256(
+                    canonical.encode("utf-8")
+                ).hexdigest(),
+            })
+
+        result = BacenReportReconciler().reconcile_events(report, events)
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(transaction_count, result.observed_count)
+        self.assertEqual(Decimal("30.00"), result.observed_volume)
 
     def test_reconciles_pix_and_ted_batch_without_divergences(self):
         reconciler = BatchReconciler()
