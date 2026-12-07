@@ -12,6 +12,7 @@ from typing import Iterable, Mapping
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0.00")
 _SUPPORTED_RAILS = frozenset({"PIX", "TED", "BOLETO"})
+_MAXIMUM_BATCH_SIZE = 50_000
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}\Z")
 _BATCH_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
@@ -244,6 +245,10 @@ class BacenReportReconciler:
             raise ValueError(f"settlement batch {row_number} transactions must be a list")
         if not raw_transactions:
             raise ValueError(f"settlement batch {row_number} cannot be empty")
+        if len(raw_transactions) > _MAXIMUM_BATCH_SIZE:
+            raise ValueError(
+                f"settlement batch {row_number} exceeds the maximum transaction count"
+            )
 
         normalized = []
         canonical_rows = []
