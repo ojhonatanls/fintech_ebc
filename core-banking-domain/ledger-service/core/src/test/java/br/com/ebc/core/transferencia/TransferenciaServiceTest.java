@@ -161,21 +161,21 @@ class TransferenciaServiceTest {
     }
 
     @Test
-    void pixConsomeLimiteDiarioDaContaDeOrigem() {
+    void pixConsomeLimitesDiarioENoturnoDaContaDeOrigem() {
         prepararPixValido(new BigDecimal("10.10"), true);
 
         transferenciaService.transferirPix(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), null),
                 "titular@ebc.com", CHAVE_IDEMPOTENCIA);
 
-        verify(limiteService).consumir(10L, new BigDecimal("10.10"));
+        verify(limiteService).consumirPix(10L, new BigDecimal("10.10"));
     }
 
     @Test
     void pixAcimaDoLimiteNaoAlteraSaldosNemPersisteTransacao() {
         List<Conta> contas = prepararPixValido(new BigDecimal("10.10"), false);
         doThrow(new BusinessException("Limite diario excedido"))
-                .when(limiteService).consumir(10L, new BigDecimal("10.10"));
+                .when(limiteService).consumirPix(10L, new BigDecimal("10.10"));
 
         assertThrows(BusinessException.class, () -> transferenciaService.transferirPix(
                 new TransferenciaRequest("1001", "2002", new BigDecimal("10.10"), null),
