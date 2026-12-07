@@ -42,6 +42,70 @@ class ConsistentHashRingTest(unittest.TestCase):
         self.assertEqual(3, len({node.node_id for node in replicas}))
         self.assertEqual(owner, replicas[0])
 
+    def test_batch_preferred_routes_share_one_topology_generation(self):
+        ring = ConsistentHashRing(replicas=32)
+        ring.add_node("shard-a", "db-a.internal:5432")
+        ring.add_node("shard-b", "db-b.internal:5432")
+        ring.add_node("shard-c", "db-c.internal:5432")
+        routes = (
+            ("ledger-a", "shard-b"),
+            ("ledger-b", None),
+            ("ledger-c", "missing-shard"),
+        )
+
+        results = ring.locate_preferred_many(routes)
+
+        self.assertEqual(3, len(results))
+        self.assertEqual(1, len({generation for _, generation in results}))
+        self.assertEqual("shard-b", results[0][0].node_id)
+        self.assertEqual(ring.locate("ledger-b"), results[1][0])
+        self.assertEqual(ring.locate("ledger-c"), results[2][0])
+        self.assertTrue(all(generation == ring.generation() for _, generation in results))
+
+    def test_batch_preferred_routes_validate_pairs_and_required_values(self):
+        ring = ConsistentHashRing(replicas=16)
+        ring.add_node("shard-a", "db-a.internal:5432")
+
+        with self.assertRaisesRegex(ValueError, "routes are required"):
+            ring.locate_preferred_many(None)
+        with self.assertRaisesRegex(TypeError, "must contain a key"):
+            ring.locate_preferred_many((("ledger-a",),))
+        with self.assertRaisesRegex(ValueError, "routes\\[1\\].key"):
+            ring.locate_preferred_many((("", None),))
+        with self.assertRaisesRegex(ValueError, "preferred_node_id"):
+            ring.locate_preferred_many((("ledger-a", " "),))
+
+    def test_batch_locations_remain_generation_consistent_during_reconfiguration(self):
+        ring = ConsistentHashRing(replicas=32)
+        ring.reconfigure((
+            NodeConfig("shard-a", "db-a.internal:5432"),
+            NodeConfig("shard-b", "db-b.internal:5432"),
+        ))
+        routes = tuple(
+            (f"ledger-{index}", "shard-b" if index % 4 == 0 else None)
+            for index in range(500)
+        )
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = [
+                executor.submit(ring.locate_preferred_many, routes)
+                for _ in range(16)
+            ]
+            ring.reconfigure((
+                NodeConfig("shard-a", "db-a.internal:5432"),
+                NodeConfig("shard-b", "db-b.internal:5432"),
+                NodeConfig("shard-c", "db-c.internal:5432"),
+            ))
+            results = [future.result() for future in futures]
+
+        for batch in results:
+            self.assertEqual(500, len(batch))
+            self.assertEqual(1, len({generation for _, generation in batch}))
+            self.assertTrue(all(
+                node.node_id in {"shard-a", "shard-b", "shard-c"}
+                for node, _ in batch
+            ))
+
 
 class TenantShardRouterTest(unittest.TestCase):
     def test_resolves_tenant_acquires_connection_and_rebalances(self):
@@ -64,6 +128,50 @@ class TenantShardRouterTest(unittest.TestCase):
         self.assertEqual((), moves)
         self.assertEqual("shard-b", router.assignments()["tenant-842"])
         self.assertEqual([target.connection], pool.released)
+
+    def test_preview_routes_preserve_order_and_capture_one_generation(self):
+        ring = ConsistentHashRing(replicas=16)
+        ring.add_node("shard-a", "db-a.internal:5432")
+        ring.add_node("shard-b", "db-b.internal:5432")
+        tenants = {
+            "tenant-a": Tenant("tenant-a", "ledger-a", "shard-b"),
+            "tenant-b": Tenant("tenant-b", "ledger-b"),
+            "tenant-c": Tenant("tenant-c", "ledger-c", "missing-shard"),
+        }
+        router = TenantShardRouter(ring, FakeConnectionPool(), tenants.get)
+
+        decisions = router.preview_routes(("tenant-c", "tenant-a", "tenant-b"))
+
+        self.assertEqual(
+            ["tenant-c", "tenant-a", "tenant-b"],
+            [decision.tenant_id for decision in decisions],
+        )
+        self.assertEqual("shard-b", decisions[1].shard_id)
+        self.assertEqual(
+            {ring.generation()},
+            {decision.topology_generation for decision in decisions},
+        )
+        self.assertEqual({}, router.assignments())
+
+    def test_preview_routes_reject_duplicate_and_unknown_tenant_ids(self):
+        ring = ConsistentHashRing(replicas=16)
+        ring.add_node("shard-a", "db-a.internal:5432")
+        resolved = []
+        router = TenantShardRouter(
+            ring,
+            FakeConnectionPool(),
+            lambda tenant_id: resolved.append(tenant_id) or (
+                Tenant(tenant_id, f"ledger-{tenant_id}")
+                if tenant_id == "tenant-a"
+                else None
+            ),
+        )
+
+        with self.assertRaisesRegex(ValueError, "unique in a route batch"):
+            router.preview_routes(("tenant-a", "tenant-a"))
+        self.assertEqual([], resolved)
+        with self.assertRaisesRegex(LookupError, "was not found"):
+            router.preview_routes(("tenant-a", "missing"))
 
     def test_release_failure_does_not_release_unhealthy_connection_twice(self):
         class ReleaseFailurePool(FakeConnectionPool):
