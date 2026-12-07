@@ -145,3 +145,42 @@ variable "db_backup_days" {
     error_message = "A retencao de backup deve ficar entre 1 e 35 dias."
   }
 }
+
+variable "session_table_name" {
+  description = "Nome da tabela de sessoes consumida pelo worker Kafka."
+  type        = string
+  default     = "ebc-sessions"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{3,255}$", var.session_table_name))
+    error_message = "O nome da tabela deve conter de 3 a 255 caracteres validos para DynamoDB."
+  }
+}
+
+variable "session_table_point_in_time_recovery" {
+  description = "Ativa recuperacao point-in-time para a tabela de sessoes."
+  type        = bool
+  default     = false
+}
+
+variable "session_worker_namespace" {
+  description = "Namespace Kubernetes do worker de sessoes."
+  type        = string
+  default     = "ebc"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.session_worker_namespace))
+    error_message = "Informe um namespace Kubernetes valido."
+  }
+}
+
+variable "session_worker_service_account" {
+  description = "Service account Kubernetes autorizado a assumir a role do worker."
+  type        = string
+  default     = "session-worker"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.session_worker_service_account))
+    error_message = "Informe um service account Kubernetes valido."
+  }
+}
