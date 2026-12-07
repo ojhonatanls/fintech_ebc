@@ -20,9 +20,9 @@ data "aws_availability_zones" "disponiveis" {
 locals {
   zonas = slice(data.aws_availability_zones.disponiveis.names, 0, 2)
   tags = {
-    Sistema     = "evolution-bank"
-    Gerenciado  = "terraform"
-    Ambiente    = var.ambiente
+    Sistema    = "evolution-bank"
+    Gerenciado = "terraform"
+    Ambiente   = var.ambiente
   }
 }
 
@@ -50,12 +50,12 @@ resource "aws_subnet" "publica" {
   vpc_id                  = aws_vpc.ebc.id
   availability_zone       = local.zonas[count.index]
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index)
-  map_public_ip_on_launch = true
+  map_public_ip_on_launch = false
 
   tags = merge(local.tags, {
-    Name                                     = "${var.name_prefix}-publica-${count.index + 1}"
+    Name                                        = "${var.name_prefix}-publica-${count.index + 1}"
     "kubernetes.io/cluster/${var.cluster_name}" = "shared"
-    "kubernetes.io/role/elb"                 = "1"
+    "kubernetes.io/role/elb"                    = "1"
   })
 }
 
@@ -91,6 +91,53 @@ resource "aws_route_table_association" "publica" {
 
   subnet_id      = aws_subnet.publica[count.index].id
   route_table_id = aws_route_table.publica.id
+}
+
+resource "aws_eip" "nat" {
+  count  = length(local.zonas)
+  domain = "vpc"
+
+  tags = merge(local.tags, {
+    Name = "${var.name_prefix}-nat-${count.index + 1}"
+  })
+}
+
+resource "aws_nat_gateway" "ebc" {
+  count = length(local.zonas)
+
+  allocation_id     = aws_eip.nat[count.index].id
+  subnet_id         = aws_subnet.publica[count.index].id
+  connectivity_type = "public"
+
+  depends_on = [aws_internet_gateway.ebc]
+
+  tags = merge(local.tags, {
+    Name = "${var.name_prefix}-nat-${count.index + 1}"
+  })
+}
+
+resource "aws_route_table" "privada" {
+  count  = length(local.zonas)
+  vpc_id = aws_vpc.ebc.id
+
+  tags = merge(local.tags, {
+    Name = "${var.name_prefix}-privada-${count.index + 1}"
+  })
+}
+
+resource "aws_route" "privada_internet" {
+  count = length(local.zonas)
+
+  route_table_id         = aws_route_table.privada[count.index].id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.ebc[count.index].id
+}
+
+resource "aws_route_table_association" "privada" {
+  count = length(aws_subnet.privada)
+
+  subnet_id      = aws_subnet.privada[count.index].id
+  route_table_id = aws_route_table.privada[count.index].id
 }
 
 resource "aws_security_group" "banco" {
@@ -227,7 +274,7 @@ resource "aws_eks_node_group" "ebc" {
   cluster_name    = aws_eks_cluster.ebc.name
   node_group_name = "${var.name_prefix}-workers"
   node_role_arn   = aws_iam_role.eks_nodes.arn
-  subnet_ids      = aws_subnet.publica[*].id
+  subnet_ids      = aws_subnet.privada[*].id
   instance_types  = var.node_instance_types
 
   scaling_config {
