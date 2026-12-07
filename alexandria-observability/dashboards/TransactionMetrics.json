@@ -1,8 +1,37 @@
 {
+  "screenId": "transaction-operations",
   "dashboard": "EBC Real-Time Transactions",
+  "windowSeconds": 60,
   "panels": [
-    { "title": "TPS (Transações por Segundo)", "type": "graph", "source": "kafka.ebc-transacoes" },
-    { "title": "Latência Média do Ledger", "type": "heatmap", "threshold": "50ms" },
-    { "title": "Taxa de Erro do SPI", "type": "gauge", "critical": "0.1%" }
+    {
+      "id": "transaction-throughput",
+      "title": "TPS (Transações por Segundo)",
+      "type": "metric",
+      "metric": "transactionTps",
+      "unit": "transacoes/s",
+      "thresholdMode": "BELOW",
+      "warningThreshold": 20,
+      "criticalThreshold": 5
+    },
+    {
+      "id": "ledger-latency",
+      "title": "Latência Média do Ledger",
+      "type": "metric",
+      "metric": "ledgerLatencyMillis",
+      "unit": "ms",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 50,
+      "criticalThreshold": 100
+    },
+    {
+      "id": "spi-error-rate",
+      "title": "Taxa de Erro do SPI",
+      "type": "metric",
+      "metric": "spiErrorRatePercentage",
+      "unit": "%",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 0.05,
+      "criticalThreshold": 0.1
+    }
   ]
 }
