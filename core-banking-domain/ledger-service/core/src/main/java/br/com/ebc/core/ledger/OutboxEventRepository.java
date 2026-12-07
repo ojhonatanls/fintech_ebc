@@ -1,6 +1,7 @@
 package br.com.ebc.core.ledger;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -9,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> {
@@ -20,5 +22,15 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             + "order by e.createdAt asc")
     List<OutboxEvent> buscarPendentesParaProcessar(
             @Param("agora") LocalDateTime agora,
+            Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from OutboxEvent e where e.id = :id")
+    Optional<OutboxEvent> buscarPorIdComBloqueio(@Param("id") UUID id);
+
+    long countByStatus(String status);
+
+    Page<OutboxEvent> findByStatusOrderByDeadLetteredAtAsc(
+            String status,
             Pageable pageable);
 }
