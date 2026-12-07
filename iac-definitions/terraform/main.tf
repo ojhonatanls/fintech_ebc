@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
   }
 }
 
@@ -201,6 +205,46 @@ resource "aws_db_instance" "core" {
   })
 }
 
+resource "aws_dynamodb_table" "sessions" {
+  name                        = var.session_table_name
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "sessionId"
+  deletion_protection_enabled = var.ambiente == "prod"
+
+  attribute {
+    name = "sessionId"
+    type = "S"
+  }
+
+  ttl {
+    attribute_name = "expiresAtEpochSeconds"
+    enabled        = true
+  }
+
+  server_side_encryption {
+    enabled = true
+  }
+
+  point_in_time_recovery {
+    enabled = var.session_table_point_in_time_recovery
+  }
+
+  tags = merge(local.tags, {
+    Name = var.session_table_name
+  })
+}
+
+resource "aws_vpc_endpoint" "dynamodb" {
+  vpc_id            = aws_vpc.ebc.id
+  service_name      = "com.amazonaws.${var.aws_region}.dynamodb"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = aws_route_table.privada[*].id
+
+  tags = merge(local.tags, {
+    Name = "${var.name_prefix}-dynamodb"
+  })
+}
+
 resource "aws_iam_role" "eks_cluster" {
   name = "${var.name_prefix}-eks-cluster"
 
@@ -268,6 +312,58 @@ resource "aws_eks_cluster" "ebc" {
   ]
 
   tags = local.tags
+}
+
+data "tls_certificate" "eks_oidc" {
+  url = aws_eks_cluster.ebc.identity[0].oidc[0].issuer
+}
+
+resource "aws_iam_openid_connect_provider" "eks" {
+  url             = aws_eks_cluster.ebc.identity[0].oidc[0].issuer
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = [data.tls_certificate.eks_oidc.certificates[0].sha1_fingerprint]
+
+  tags = local.tags
+}
+
+resource "aws_iam_role" "session_worker" {
+  name = "${var.name_prefix}-session-worker"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = aws_iam_openid_connect_provider.eks.arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "${trimprefix(aws_eks_cluster.ebc.identity[0].oidc[0].issuer, "https://")}:aud" = "sts.amazonaws.com"
+          "${trimprefix(aws_eks_cluster.ebc.identity[0].oidc[0].issuer, "https://")}:sub" = "system:serviceaccount:${var.session_worker_namespace}:${var.session_worker_service_account}"
+        }
+      }
+    }]
+  })
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy" "session_worker_dynamodb" {
+  name = "${var.name_prefix}-session-dynamodb"
+  role = aws_iam_role.session_worker.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem"
+      ]
+      Resource = aws_dynamodb_table.sessions.arn
+    }]
+  })
 }
 
 resource "aws_eks_node_group" "ebc" {
