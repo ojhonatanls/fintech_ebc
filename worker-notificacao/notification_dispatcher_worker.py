@@ -1,7 +1,13 @@
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
+import hashlib
+import hmac
+import json
 import random
+import re
 import threading
 import time
 from typing import Callable, Mapping, Protocol
@@ -158,6 +164,71 @@ class NotificationDispatcherWorker:
                     self._completed[key] = delivery
         return DispatchResult(notification.notification_id, tuple(deliveries))
 
+    def dispatch_pix_med_refund_event(
+        self,
+        event: Mapping[str, object] | str,
+    ) -> DispatchResult:
+        normalized_event = self._event_mapping(event)
+        if normalized_event.get("schemaVersion") != "1.0":
+            raise ValueError("PIX MED notification has an unsupported schema version")
+        if normalized_event.get("eventType") != "PIX_MED_REFUND_STATUS_V1":
+            raise ValueError("PIX MED notification has an unsupported event type")
+
+        notification_id = self._required_event_text(
+            normalized_event.get("notificationId"),
+            "notificationId",
+        )
+        recipient_id = self._required_event_text(
+            normalized_event.get("recipientId"),
+            "recipientId",
+        )
+        priority = normalized_event.get("priority")
+        if not isinstance(priority, str) or priority not in {"NORMAL", "CRITICAL"}:
+            raise ValueError("PIX MED notification has an invalid priority")
+
+        raw_channels = normalized_event.get("channels")
+        if not isinstance(raw_channels, list) or not raw_channels:
+            raise ValueError("PIX MED notification requires delivery channels")
+        channels = []
+        for channel_value in raw_channels:
+            if not isinstance(channel_value, str):
+                raise ValueError("PIX MED notification contains an invalid channel")
+            try:
+                channels.append(Channel(channel_value))
+            except ValueError:
+                raise ValueError(
+                    f"PIX MED notification contains an unsupported channel: {channel_value}"
+                ) from None
+        if len(set(channels)) != len(channels):
+            raise ValueError("PIX MED notification channels must be unique")
+
+        raw_payload = normalized_event.get("payload")
+        if not isinstance(raw_payload, Mapping):
+            raise ValueError("PIX MED notification payload must be a mapping")
+        payload = self._validate_pix_refund_payload(raw_payload)
+        if notification_id != f"pix-med-refund:{payload['refundId']}":
+            raise ValueError("PIX MED notification id does not match its refund")
+        source_digest = normalized_event.get("sourceDigest")
+        expected_digest = self._pix_refund_digest(
+            normalized_event,
+            payload,
+        )
+        if (
+            not isinstance(source_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", source_digest)
+            or not hmac.compare_digest(source_digest, expected_digest)
+        ):
+            raise ValueError("PIX MED notification failed digest validation")
+
+        notification_payload = dict(payload)
+        notification_payload["priority"] = priority
+        return self.dispatch(Notification(
+            notification_id,
+            recipient_id,
+            tuple(channels),
+            notification_payload,
+        ))
+
     def _dispatch_channel(self, notification: Notification, channel: Channel) -> ChannelDelivery:
         provider = self._providers.get(channel)
         if provider is None:
@@ -247,3 +318,123 @@ class NotificationDispatcherWorker:
             raise ValueError("notification channels must be unique")
         if not isinstance(notification.payload, Mapping) or not notification.payload:
             raise ValueError("notification payload must be a non-empty mapping")
+
+    def _event_mapping(
+        self,
+        event: Mapping[str, object] | str,
+    ) -> Mapping[str, object]:
+        if isinstance(event, str):
+            try:
+                event = json.loads(event)
+            except json.JSONDecodeError:
+                raise ValueError("PIX MED notification is not valid JSON") from None
+        if not isinstance(event, Mapping):
+            raise TypeError("PIX MED notification must be a mapping or JSON string")
+        return event
+
+    def _required_event_text(self, value: object, field_name: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(
+                f"PIX MED notification {field_name} must be a non-empty string"
+            )
+        return value.strip()
+
+    def _validate_pix_refund_payload(
+        self,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        event_name = self._required_event_text(
+            payload.get("event"),
+            "payload event",
+        )
+        if event_name != "PIX_MED_REFUND_STATUS":
+            raise ValueError("PIX MED notification payload has an invalid event")
+        transaction_id = self._required_event_text(
+            payload.get("transactionId"),
+            "transactionId",
+        )
+        refund_id = self._required_event_text(
+            payload.get("refundId"),
+            "refundId",
+        )
+        raw_amount = payload.get("amount")
+        if not isinstance(raw_amount, str):
+            raise ValueError("PIX MED notification amount must be a string")
+        try:
+            amount = Decimal(raw_amount)
+            canonical_amount = format(
+                amount.quantize(Decimal("0.01")),
+                ".2f",
+            )
+        except (InvalidOperation, ValueError):
+            raise ValueError("PIX MED notification amount is invalid") from None
+        if (
+            not amount.is_finite()
+            or amount <= 0
+            or amount.as_tuple().exponent < -2
+            or canonical_amount != raw_amount
+        ):
+            raise ValueError("PIX MED notification amount is not canonical")
+        status = self._required_event_text(payload.get("status"), "status")
+        if status not in {"ACCEPTED", "PROCESSING", "REJECTED", "COMPLETED"}:
+            raise ValueError("PIX MED notification status is unsupported")
+        reason = self._required_event_text(payload.get("reason"), "reason")
+        if reason not in {"FRAUD", "OPERATIONAL_FAILURE"}:
+            raise ValueError("PIX MED notification reason is unsupported")
+        protocol = payload.get("protocol")
+        if protocol is not None and (
+            not isinstance(protocol, str) or not protocol.strip()
+        ):
+            raise ValueError("PIX MED notification protocol is invalid")
+        processed_at = self._required_event_text(
+            payload.get("processedAt"),
+            "processedAt",
+        )
+        try:
+            datetime.fromisoformat(
+                processed_at[:-1] + "+00:00"
+                if processed_at.endswith("Z")
+                else processed_at
+            )
+        except ValueError:
+            raise ValueError("PIX MED notification timestamp is invalid") from None
+        return {
+            "event": event_name,
+            "transactionId": transaction_id,
+            "refundId": refund_id,
+            "amount": raw_amount,
+            "status": status,
+            "reason": reason,
+            "protocol": protocol,
+            "processedAt": processed_at,
+        }
+
+    def _pix_refund_digest(
+        self,
+        event: Mapping[str, object],
+        payload: Mapping[str, object],
+    ) -> str:
+        channel_values = event.get("channels")
+        if not isinstance(channel_values, list):
+            raise ValueError("PIX MED notification channels must be a list")
+        values = (
+            str(event.get("schemaVersion")),
+            str(event.get("eventType")),
+            str(event.get("notificationId")),
+            str(event.get("recipientId")),
+            ",".join(channel_values),
+            str(event.get("priority")),
+            str(payload["event"]),
+            str(payload["transactionId"]),
+            str(payload["refundId"]),
+            str(payload["amount"]),
+            str(payload["status"]),
+            str(payload["reason"]),
+            "" if payload["protocol"] is None else str(payload["protocol"]),
+            str(payload["processedAt"]),
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in values
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
