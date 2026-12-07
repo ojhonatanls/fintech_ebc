@@ -242,6 +242,31 @@ class ConsistentHashRing:
         with self._lock:
             return self._locate_locked(normalized_key)
 
+    def locate_preferred(
+        self,
+        key: str,
+        preferred_node_id: str | None = None,
+    ) -> tuple[RingNode, int]:
+        normalized_key = self._required_text(key, "key")
+        preferred = (
+            None
+            if preferred_node_id is None
+            else self._required_text(preferred_node_id, "preferred_node_id")
+        )
+        with self._lock:
+            if preferred is not None:
+                preferred_node = next(
+                    (
+                        node
+                        for node in self._nodes_by_position.values()
+                        if node.node_id == preferred
+                    ),
+                    None,
+                )
+                if preferred_node is not None:
+                    return preferred_node, self._generation
+            return self._locate_locked(normalized_key), self._generation
+
     def locate_replicas(self, key: str, count: int) -> tuple[RingNode, ...]:
         normalized_key = self._required_text(key, "key")
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
