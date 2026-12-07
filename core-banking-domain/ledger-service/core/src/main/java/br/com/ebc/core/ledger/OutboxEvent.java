@@ -15,6 +15,7 @@ public class OutboxEvent {
     public static final String PENDENTE = "PENDENTE";
     public static final String PROCESSANDO = "PROCESSANDO";
     public static final String PUBLICADO = "PUBLICADO";
+    public static final String DEAD_LETTER = "DEAD_LETTER";
 
     @Id
     private UUID id;
@@ -39,6 +40,15 @@ public class OutboxEvent {
 
     @Column(name = "lease_until")
     private LocalDateTime leaseUntil;
+
+    @Column(name = "lease_token")
+    private UUID leaseToken;
+
+    @Column(name = "dead_lettered_at")
+    private LocalDateTime deadLetteredAt;
+
+    @Column(name = "replay_count", nullable = false)
+    private int replayCount;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -111,6 +121,30 @@ public class OutboxEvent {
 
     public void setLeaseUntil(LocalDateTime leaseUntil) {
         this.leaseUntil = leaseUntil;
+    }
+
+    public UUID getLeaseToken() {
+        return leaseToken;
+    }
+
+    public void setLeaseToken(UUID leaseToken) {
+        this.leaseToken = leaseToken;
+    }
+
+    public LocalDateTime getDeadLetteredAt() {
+        return deadLetteredAt;
+    }
+
+    public void setDeadLetteredAt(LocalDateTime deadLetteredAt) {
+        this.deadLetteredAt = deadLetteredAt;
+    }
+
+    public int getReplayCount() {
+        return replayCount;
+    }
+
+    public void setReplayCount(int replayCount) {
+        this.replayCount = replayCount;
     }
 
     public LocalDateTime getCreatedAt() {
