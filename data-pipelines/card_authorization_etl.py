@@ -119,6 +119,127 @@ class HourAggregate:
 
 
 @dataclass(frozen=True)
+class RiskScoreBandAggregate:
+    band: str
+    transaction_count: int
+    authorized_count: int
+    manual_review_count: int
+    declined_count: int
+    attempted_volume: Decimal
+    average_risk_score: Decimal
+    maximum_risk_score: Decimal
+
+
+@dataclass(frozen=True)
+class RiskDimensionAggregate:
+    name: str
+    transaction_count: int
+    authorized_count: int
+    manual_review_count: int
+    declined_count: int
+    attempted_volume: Decimal
+
+
+@dataclass(frozen=True)
+class RiskHourAggregate:
+    hour: int
+    transaction_count: int
+    approve_count: int
+    review_count: int
+    decline_count: int
+    average_risk_score: Decimal
+    maximum_risk_score: Decimal
+
+
+@dataclass(frozen=True)
+class CardAuthorizationRiskReport:
+    institution_code: str
+    reference_date: date
+    generated_at: datetime
+    transaction_count: int
+    authorized_count: int
+    manual_review_count: int
+    declined_count: int
+    risk_decisions: tuple[NamedCount, ...]
+    score_bands: tuple[RiskScoreBandAggregate, ...]
+    alert_types: tuple[RiskDimensionAggregate, ...]
+    risk_factors: tuple[RiskDimensionAggregate, ...]
+    hours: tuple[RiskHourAggregate, ...]
+    source_digest: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "schemaVersion": "1.0",
+            "institutionCode": self.institution_code,
+            "referenceDate": self.reference_date.isoformat(),
+            "generatedAt": self.generated_at.astimezone(timezone.utc).isoformat(),
+            "transactionCount": self.transaction_count,
+            "authorizedCount": self.authorized_count,
+            "manualReviewCount": self.manual_review_count,
+            "declinedCount": self.declined_count,
+            "riskDecisions": [
+                {"name": value.name, "count": value.count}
+                for value in self.risk_decisions
+            ],
+            "scoreBands": [
+                {
+                    "band": value.band,
+                    "transactionCount": value.transaction_count,
+                    "authorizedCount": value.authorized_count,
+                    "manualReviewCount": value.manual_review_count,
+                    "declinedCount": value.declined_count,
+                    "attemptedVolume": format(value.attempted_volume, ".2f"),
+                    "averageRiskScore": format(value.average_risk_score, ".6f"),
+                    "maximumRiskScore": format(value.maximum_risk_score, ".6f"),
+                }
+                for value in self.score_bands
+            ],
+            "alertTypes": [
+                self._dimension_dict(value)
+                for value in self.alert_types
+            ],
+            "riskFactors": [
+                self._dimension_dict(value)
+                for value in self.risk_factors
+            ],
+            "hours": [
+                {
+                    "hour": value.hour,
+                    "transactionCount": value.transaction_count,
+                    "approveCount": value.approve_count,
+                    "reviewCount": value.review_count,
+                    "declineCount": value.decline_count,
+                    "averageRiskScore": format(value.average_risk_score, ".6f"),
+                    "maximumRiskScore": format(value.maximum_risk_score, ".6f"),
+                }
+                for value in self.hours
+            ],
+            "sourceDigest": self.source_digest,
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(
+            self.as_dict(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def _dimension_dict(
+        self,
+        value: RiskDimensionAggregate,
+    ) -> dict[str, object]:
+        return {
+            "name": value.name,
+            "transactionCount": value.transaction_count,
+            "authorizedCount": value.authorized_count,
+            "manualReviewCount": value.manual_review_count,
+            "declinedCount": value.declined_count,
+            "attemptedVolume": format(value.attempted_volume, ".2f"),
+        }
+
+
+@dataclass(frozen=True)
 class CardAuthorizationAnalyticsReport:
     institution_code: str
     reference_date: date
@@ -234,6 +355,14 @@ class CardAuthorizationAnalyticsReport:
 
 
 class CardAuthorizationAnalyticsETL:
+    _RISK_SCORE_BANDS = (
+        ("0.00-0.20", Decimal("0.00"), Decimal("0.20")),
+        ("0.20-0.40", Decimal("0.20"), Decimal("0.40")),
+        ("0.40-0.60", Decimal("0.40"), Decimal("0.60")),
+        ("0.60-0.80", Decimal("0.60"), Decimal("0.80")),
+        ("0.80-1.00", Decimal("0.80"), Decimal("1.00")),
+    )
+
     def build_report(
         self,
         institution_code: str,
@@ -241,14 +370,11 @@ class CardAuthorizationAnalyticsETL:
         source_events: Iterable[Mapping[str, object]],
         generated_at: datetime | None = None,
     ) -> CardAuthorizationAnalyticsReport:
-        institution = self._required_text(institution_code, "institution_code")
-        if not institution.isdigit() or len(institution) != 8:
-            raise ValueError("institution_code must contain eight digits")
-        if not isinstance(reference_date, date) or isinstance(reference_date, datetime):
-            raise ValueError("reference_date must be a calendar date")
-        generated = generated_at or datetime.now(timezone.utc)
-        if not isinstance(generated, datetime) or generated.tzinfo is None:
-            raise ValueError("generated_at must be timezone-aware")
+        institution, generated = self._report_scope(
+            institution_code,
+            reference_date,
+            generated_at,
+        )
         records, source_digest = self._extract(source_events, reference_date)
         return self._aggregate(
             institution,
@@ -257,6 +383,43 @@ class CardAuthorizationAnalyticsETL:
             records,
             source_digest,
         )
+
+    def build_risk_report(
+        self,
+        institution_code: str,
+        reference_date: date,
+        source_events: Iterable[Mapping[str, object]],
+        generated_at: datetime | None = None,
+    ) -> CardAuthorizationRiskReport:
+        institution, generated = self._report_scope(
+            institution_code,
+            reference_date,
+            generated_at,
+        )
+        records, source_digest = self._extract(source_events, reference_date)
+        return self._aggregate_risk(
+            institution,
+            reference_date,
+            generated,
+            records,
+            source_digest,
+        )
+
+    def _report_scope(
+        self,
+        institution_code: str,
+        reference_date: date,
+        generated_at: datetime | None,
+    ) -> tuple[str, datetime]:
+        institution = self._required_text(institution_code, "institution_code")
+        if not institution.isdigit() or len(institution) != 8:
+            raise ValueError("institution_code must contain eight digits")
+        if not isinstance(reference_date, date) or isinstance(reference_date, datetime):
+            raise ValueError("reference_date must be a calendar date")
+        generated = generated_at or datetime.now(timezone.utc)
+        if not isinstance(generated, datetime) or generated.tzinfo is None:
+            raise ValueError("generated_at must be timezone-aware")
+        return institution, generated.astimezone(timezone.utc)
 
     def _extract(
         self,
@@ -552,6 +715,150 @@ class CardAuthorizationAnalyticsETL:
             self._counts(alert_types),
             hours,
             source_digest,
+        )
+
+    def _aggregate_risk(
+        self,
+        institution_code: str,
+        reference_date: date,
+        generated_at: datetime,
+        records: tuple[CardAuthorizationRecord, ...],
+        source_digest: str,
+    ) -> CardAuthorizationRiskReport:
+        decisions = Counter(record.risk_decision for record in records)
+        bands = {
+            label: {
+                "records": [],
+                "authorized_count": 0,
+                "manual_review_count": 0,
+                "declined_count": 0,
+                "attempted_volume": Decimal("0.00"),
+            }
+            for label, _, _ in self._RISK_SCORE_BANDS
+        }
+        hours = {
+            hour: {
+                "records": [],
+                "approve_count": 0,
+                "review_count": 0,
+                "decline_count": 0,
+            }
+            for hour in range(24)
+        }
+        outcome_counts = Counter()
+        for record in records:
+            band = self._risk_score_band(record.risk_score)
+            band_values = bands[band]
+            band_values["records"].append(record)
+            band_values["attempted_volume"] += record.amount
+            band_values[f"{record.decision.lower()}_count"] += 1
+            hour_values = hours[record.occurred_at.hour]
+            hour_values["records"].append(record)
+            hour_values[f"{record.risk_decision.lower()}_count"] += 1
+            outcome_counts[record.decision] += 1
+        score_bands = tuple(
+            RiskScoreBandAggregate(
+                label,
+                len(values["records"]),
+                values["authorized_count"],
+                values["manual_review_count"],
+                values["declined_count"],
+                values["attempted_volume"].quantize(_CENT),
+                self._mean_risk_score(values["records"]),
+                self._maximum_risk_score(values["records"]),
+            )
+            for label, _, _ in self._RISK_SCORE_BANDS
+            for values in (bands[label],)
+        )
+        risk_hours = tuple(
+            RiskHourAggregate(
+                hour,
+                len(values["records"]),
+                values["approve_count"],
+                values["review_count"],
+                values["decline_count"],
+                self._mean_risk_score(values["records"]),
+                self._maximum_risk_score(values["records"]),
+            )
+            for hour, values in sorted(hours.items())
+        )
+        return CardAuthorizationRiskReport(
+            institution_code,
+            reference_date,
+            generated_at,
+            len(records),
+            outcome_counts["AUTHORIZED"],
+            outcome_counts["MANUAL_REVIEW"],
+            outcome_counts["DECLINED"],
+            self._counts(decisions),
+            score_bands,
+            self._risk_dimensions(records, "alert_types"),
+            self._risk_dimensions(records, "risk_factors"),
+            risk_hours,
+            source_digest,
+        )
+
+    def _risk_dimensions(
+        self,
+        records: tuple[CardAuthorizationRecord, ...],
+        field: str,
+    ) -> tuple[RiskDimensionAggregate, ...]:
+        values = defaultdict(lambda: {
+            "transaction_ids": set(),
+            "authorized_count": 0,
+            "manual_review_count": 0,
+            "declined_count": 0,
+            "attempted_volume": Decimal("0.00"),
+        })
+        for record in records:
+            for name in set(getattr(record, field)):
+                aggregate = values[name]
+                if record.transaction_id in aggregate["transaction_ids"]:
+                    continue
+                aggregate["transaction_ids"].add(record.transaction_id)
+                aggregate[f"{record.decision.lower()}_count"] += 1
+                aggregate["attempted_volume"] += record.amount
+        return tuple(
+            RiskDimensionAggregate(
+                name,
+                len(aggregate["transaction_ids"]),
+                aggregate["authorized_count"],
+                aggregate["manual_review_count"],
+                aggregate["declined_count"],
+                aggregate["attempted_volume"].quantize(_CENT),
+            )
+            for name, aggregate in sorted(values.items())
+        )
+
+    def _risk_score_band(self, score: Decimal) -> str:
+        for index, (label, lower, upper) in enumerate(self._RISK_SCORE_BANDS):
+            if lower <= score < upper or (
+                index == len(self._RISK_SCORE_BANDS) - 1
+                and score == upper
+            ):
+                return label
+        raise ValueError("risk score is outside supported bands")
+
+    def _mean_risk_score(
+        self,
+        records: list[CardAuthorizationRecord],
+    ) -> Decimal:
+        if not records:
+            return Decimal("0").quantize(_SCORE_SCALE)
+        return (
+            sum((record.risk_score for record in records), Decimal("0"))
+            / Decimal(len(records))
+        ).quantize(_SCORE_SCALE, rounding=ROUND_HALF_UP)
+
+    def _maximum_risk_score(
+        self,
+        records: list[CardAuthorizationRecord],
+    ) -> Decimal:
+        if not records:
+            return Decimal("0").quantize(_SCORE_SCALE)
+        return max(record.risk_score for record in records).quantize(
+            _SCORE_SCALE,
+            rounding=ROUND_HALF_UP,
         )
 
     def _percentile(
