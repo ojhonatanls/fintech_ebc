@@ -267,6 +267,43 @@ class ConsistentHashRing:
                     return preferred_node, self._generation
             return self._locate_locked(normalized_key), self._generation
 
+    def locate_preferred_many(
+        self,
+        routes: Iterable[tuple[str, str | None]],
+    ) -> tuple[tuple[RingNode, int], ...]:
+        if routes is None:
+            raise ValueError("routes are required")
+        try:
+            route_iterator = iter(routes)
+        except TypeError:
+            raise TypeError("routes must be iterable") from None
+        normalized_routes = []
+        for route_number, route in enumerate(route_iterator, start=1):
+            if not isinstance(route, tuple) or len(route) != 2:
+                raise TypeError(f"route {route_number} must contain a key and preferred node")
+            key = self._required_text(route[0], f"routes[{route_number}].key")
+            preferred = (
+                None
+                if route[1] is None
+                else self._required_text(
+                    route[1],
+                    f"routes[{route_number}].preferred_node_id",
+                )
+            )
+            normalized_routes.append((key, preferred))
+        with self._lock:
+            nodes_by_id = {}
+            for node in self._nodes_by_position.values():
+                nodes_by_id.setdefault(node.node_id, node)
+            generation = self._generation
+            results = []
+            for key, preferred in normalized_routes:
+                node = nodes_by_id.get(preferred) if preferred is not None else None
+                if node is None:
+                    node = self._locate_locked(key)
+                results.append((node, generation))
+            return tuple(results)
+
     def locate_replicas(self, key: str, count: int) -> tuple[RingNode, ...]:
         normalized_key = self._required_text(key, "key")
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
