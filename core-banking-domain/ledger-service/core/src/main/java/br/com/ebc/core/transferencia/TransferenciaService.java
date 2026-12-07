@@ -7,6 +7,7 @@ import br.com.ebc.core.common.logging.AuditLogger;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.LedgerSettlementEventPublisher;
 import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.limite.LimiteService;
 import br.com.ebc.core.transacao.Transacao;
@@ -60,6 +61,9 @@ public class TransferenciaService {
 
     @Autowired
     private OutboxEventService outboxEventService;
+
+    @Autowired
+    private LedgerSettlementEventPublisher ledgerSettlementEventPublisher;
 
     @Autowired
     private LimiteService limiteService;
@@ -238,6 +242,7 @@ public class TransferenciaService {
                 ? "PIX_TRANSFERIDO"
                 : "TRANSFERENCIA_CONCLUIDA";
         outboxEventService.enfileirar(tipoEvento, transacao.getId(), mensagem);
+        ledgerSettlementEventPublisher.publish(transacao);
     }
 
     private String generateEndToEndId() {
