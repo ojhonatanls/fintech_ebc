@@ -133,7 +133,7 @@ public class TransferenciaService {
             throw new BusinessException("Saldo insuficiente.");
         }
         if ("PIX".equals(tipoTransacao)) {
-            limiteService.consumir(origem.getId(), valor);
+            limiteService.consumirPix(origem.getId(), valor);
         }
 
         auditLogger.logAction("TRANSFERENCIA", "SOLICITACAO");
