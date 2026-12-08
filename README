@@ -147,12 +147,12 @@ repositório:
 - CONTRIBUTING.md (Seção 1.1 — Política de uso de IA generativa)
 - CONCEPT.md
 
-Contribuições de colaboradores externos e a Fase 2 (a partir do Dia 181 /
-02/06/2027) proíbem estritamente código, testes, mensagens de commit ou
-descrições de Pull Request gerados por LLM. Durante a Fase 1 (Dias 1 a 180),
-a geração de legado sintético deve seguir .github/copilot-instructions.md e
-preservar a compatibilidade com a licença GPL-2.0.
-
+Durante a Fase 1 (Dias 1 a 180), este repositório está em fase de construção
+controlada do legado sintético, sem integração de contribuições externas e
+preservando a compatibilidade com a licença GPL-2.0. A partir da Fase 2
+(Dia 181 / 02/06/2027), todo o desenvolvimento e manutenção passam a ser
+estritamente manuais, sendo proibido qualquer código, teste, commit ou
+descrição de Pull Request gerado por LLM.
 
 Comunicação e Suporte
 =====================
