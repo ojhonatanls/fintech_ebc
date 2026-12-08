@@ -3,10 +3,10 @@ Evolution Bank Corp.
 
 A Evolution Bank Corp. (fintech_ebc) é um ecossistema bancário simulado e
 multidomínio, projetado como laboratório de Engenharia de Software sob a
-metodologia Synthetic Legacy Engineering (SLE). O sistema implementa serviços
+metodologia Synthetic Legacy Engineering (SLE). O sistema reúne serviços
 de ledger contábil, trilhos de pagamento (PIX, boletos, TED), autorização de
-cartão de crédito, motores de risco e conformidade, clientes web/mobile e
-pipelines de dados.
+cartão de crédito, motores de risco e conformidade, clientes web e mobile,
+pipelines de dados e infraestrutura.
 
 Aviso: A Evolution Bank Corp. é uma instituição financeira fictícia. Este
 repositório não oferece serviços bancários reais.
@@ -15,23 +15,10 @@ Início Rápido
 -------------
 
 - Reportar uma issue ou bug: https://github.com/ojhonatanls/fintech_ebc/issues
+- Acompanhar Pull Requests: https://github.com/ojhonatanls/fintech_ebc/pulls
 - Clonar o repositório: git clone https://github.com/ojhonatanls/fintech_ebc.git
 - Compilar e testar módulos Java: mvn clean verify
-- Infraestrutura local: Consulte infra/ e .github/workflows/ci.yml
-- Encontrar uma área para contribuir: Consulte VAGAS.md
-
-Documentação Essencial
-----------------------
-
-Todos os colaboradores e pesquisadores devem conhecer:
-
-- Metodologia do Experimento (SLE): CONCEPT.md
-- Diretrizes de Contribuição e Política de IA Generativa: CONTRIBUTING.md
-- Mapa de Papéis e Domínios: VAGAS.md
-- Arquitetura do Sistema: docs/architecture/README.md
-- Contratos de API: docs/api/README.md
-- Licença do Código-Fonte (GPL-2.0): LICENSE
-- Licença da Metodologia e Documentação (CC BY 4.0): LICENSE-CC-BY
+- Documentação e papéis: Consulte CONCEPT.md, CONTRIBUTING.md e VAGAS.md
 
 
 Quem é Você?
@@ -39,14 +26,14 @@ Quem é Você?
 
 Identifique seu papel abaixo:
 
-- Novo Colaborador: Primeiros passos na base de código e fluxo de Pull Requests
-- Engenheiro(a) Backend (Java / Python): Desenvolvimento de core banking, pagamentos e BFF
-- Engenheiro(a) Frontend / Mobile: Desenvolvimento de clientes Web, Android, iOS e SDUI
-- Engenheiro(a) de Dados e ML: Manutenção de pipelines ETL, conciliação e modelos de fraude
-- Engenheiro(a) de Infraestrutura e SRE: Gestão de contêineres, IaC, CI/CD e observabilidade
-- Especialista em Segurança e Compliance: Auditoria de AppSec, KYC/PLD e integridade financeira
-- Engenheiro(a) de QA e Testes: Escrita de testes unitários, de integração, API e carga
-- Pesquisador(a) Acadêmico(a): Estudo de Synthetic Legacy Engineering (SLE) e manutenção
+- Novo Colaborador: Primeiros passos no projeto, normas e fluxo de contribuição
+- Engenheiro(a) Backend: Core banking, ledger, pagamentos, cartões, BFF e mensageria
+- Engenheiro(a) Frontend / Mobile: Aplicações web e clientes mobile
+- Engenheiro(a) de Dados e ML: Conciliação, ETL regulatório, risco, fraude e persistência
+- Engenheiro(a) de Infraestrutura e SRE: Ambientes, CI/CD, nuvem, contêineres e observabilidade
+- Especialista em Segurança e Compliance: Controles de acesso, KYC/PLD, Open Finance e auditoria
+- Engenheiro(a) de QA e Testes: Cobertura de testes unitários, integração, API e carga
+- Pesquisador(a) Acadêmico(a): Estudo de Synthetic Legacy Engineering (SLE), legado e manutenção
 - Assistente de Código com IA: LLMs e ferramentas automatizadas de geração de código
 
 
@@ -56,86 +43,53 @@ Para Perfis Específicos
 Novo Colaborador
 ----------------
 
-Comece seu fluxo de contribuição por aqui:
+Entenda o contexto do experimento e as regras básicas antes de mexer no
+código, seguindo as orientações gerais em CONCEPT.md, CONTRIBUTING.md e
+VAGAS.md.
 
-- Contexto e Fases do Experimento: CONCEPT.md
-- Convenções de Fork, Branch e Commits: CONTRIBUTING.md (Seção 8)
-- Mapa do Repositório e Tarefas Iniciais: VAGAS.md
-- Visão Geral da Arquitetura: docs/architecture/README.md
-- Especificações de API: docs/api/README.md
+Engenheiro(a) Backend
+--------------------
 
-Engenheiro(a) Backend (Java / Python)
--------------------------------------
-
-Desenvolva e mantenha serviços de domínio e workers assíncronos:
-
-- Core Banking e Ledger (Java 17 / Spring Boot): core-banking-domain/
-- API Gateway e Roteamento por Shard: api-gateway/, shard-router/
-- Autorização e Faturamento de Cartão de Crédito: credit-card-domain/
-- PIX e Trilhos de Pagamento: pix-domain/, core-banking-domain/boletos-ted-service/
-- BFF Mobile e Motor SDUI (Java / Python): bff-mobile/
-- Mensageria e Workers: apache-kafka/, worker-conciliacao/, worker-notificacao/
-- Regras de Integridade Financeira: CONTRIBUTING.md (Seção 4.3)
+Atue nas regras de negócio do domínio financeiro, processamento síncrono e
+assíncrono, APIs, roteamento e consistência transacional, respeitando as
+diretrizes de integridade financeira e contribuição do projeto.
 
 Engenheiro(a) Frontend / Mobile
 -------------------------------
 
-Construa interfaces de usuário consumindo o API Gateway e o BFF Mobile:
-
-- Aplicação Web (React / Nginx): web-app/
-- Cliente Android (Kotlin DSL): app-android/
-- Cliente iOS (Swift / SwiftUI): app-ios/
-- Payloads de Server-Driven UI: bff-mobile/sdui_payload_builder.py, bff-mobile/sdui_audience_engine.py
+Desenvolva e evolua as interfaces web e móveis consumindo os serviços da
+plataforma e os fluxos de interface orientados por dados.
 
 Engenheiro(a) de Dados e ML
 ---------------------------
 
-Mantenha conciliação financeira, ETL regulatório e pontuação de risco:
-
-- Pipelines ETL Regulatórios e de Cartões: data-pipelines/bacen_regulatory_etl.py, data-pipelines/card_authorization_etl.py
-- Jobs de Conciliação (Python / Spark): data-pipelines/conciliacao-py/, data-pipelines/spark-jobs/
-- Motores de Fraude e AML: risk-fraud-compliance/
-- Esquemas e Migrações de Banco: core-banking-domain/ledger-service/core/src/main/resources/db/migration/, datomic/, dynamodb/
+Trabalhe nos fluxos de dados, conciliação financeira, relatórios
+regulatórios, modelos de risco/fraude e modelos de dados do sistema.
 
 Engenheiro(a) de Infraestrutura e SRE
 -------------------------------------
 
-Configure ambientes, pipelines de CI, políticas em nuvem e telemetria:
-
-- Fluxo de CI: .github/workflows/ci.yml
-- Armazenamento em Nuvem e Políticas IAM: aws-s3/, dynamodb/scripts/, iac-definitions/
-- Observabilidade e Dashboards: alexandria-observability/
-- Definições de Contêineres: api-gateway/Dockerfile, bff-mobile/Dockerfile, core-banking-domain/ledger-service/core/Dockerfile
+Cuide da automação de build e deploy, ambientes locais e em nuvem,
+contêineres, políticas de acesso e telemetria do sistema.
 
 Especialista em Segurança e Compliance
 --------------------------------------
 
-Audite controles de acesso, privacidade de dados e regras regulatórias:
-
-- Diretrizes de Segurança: CONTRIBUTING.md (Seção 6)
-- Configuração JWT e Spring Security: core-banking-domain/ledger-service/core/src/main/java/br/com/ebc/core/config/security/
-- Filtros de Gateway e Idempotência: api-gateway/src/
-- KYC, PLD e Consentimento Open Finance: core-banking-domain/ledger-service/core/src/main/java/br/com/ebc/core/compliance/, openfinance/
-- Políticas de Acesso ao Data Lake: aws-s3/buckets/data-lake-policy.json, aws-s3/iam/
+Acompanhe autenticação, autorização, prevenção a fraudes e lavagem de
+dinheiro, conformidade regulatória e governança de dados sensíveis.
 
 Engenheiro(a) de QA e Testes
 ----------------------------
 
-Amplie a cobertura de testes automatizados e valide casos de borda:
-
-- Padrões de Teste e Comandos Maven: CONTRIBUTING.md (Seção 7)
-- Suítes Unitárias e de Integração Java: */src/test/java/
-- Suítes de Teste Python (pytest): bff-mobile/test_bff_mobile.py, data-pipelines/test_*.py, aws-s3/test_data_lake.py, datomic/tests/
+Fortaleça a confiabilidade do sistema por meio de testes automatizados em
+diferentes camadas e validação de cenários críticos e casos de borda.
 
 Pesquisador(a) Acadêmico(a)
 ----------------------------
 
-Estude acúmulo de legado, manutenção de software e a metodologia SLE:
-
-- Metodologia e Desenho do Experimento: CONCEPT.md
-- Metadados de Citação: CITATION.cff
-- Diretrizes de Contribuição Acadêmica: VAGAS.md (Seção 8.4)
-- Termos de Atribuição (CC BY 4.0): LICENSE-CC-BY
+Analise padrões de crescimento da base, dívida técnica, acoplamento e
+manutenção sob a ótica da Synthetic Legacy Engineering (SLE), observando
+as referências em CONCEPT.md, VAGAS.md, CITATION.cff e LICENSE-CC-BY.
 
 Assistente de Código com IA
 ---------------------------
@@ -154,10 +108,11 @@ preservando a compatibilidade com a licença GPL-2.0. A partir da Fase 2
 estritamente manuais, sendo proibido qualquer código, teste, commit ou
 descrição de Pull Request gerado por LLM.
 
+
 Comunicação e Suporte
 =====================
 
 - Rastreador de Issues: https://github.com/ojhonatanls/fintech_ebc/issues
 - Pull Requests: https://github.com/ojhonatanls/fintech_ebc/pulls
-- Papéis de Contribuição e Triagem: VAGAS.md
-- Citação e Atribuição Acadêmica: CITATION.cff
+- Papéis e Áreas: Consulte VAGAS.md
+- Citação Acadêmica: Consulte CITATION.cff
