@@ -32,6 +32,8 @@ class GatewayIdempotencyFilterTest {
             "/api/ledger/transferencias";
     private static final String LEDGER_PIX_TRANSFER_PATH =
             "/api/ledger/pix/transferencias";
+    private static final String PIX_TRANSFER_PATH =
+            "/api/pix/transferencias";
 
     @Test
     void forwardsCanonicalUuidForLedgerTransfer() {
@@ -99,6 +101,55 @@ class GatewayIdempotencyFilterTest {
         }).block(TIMEOUT);
 
         assertEquals(1, forwarded.get());
+    }
+
+    @Test
+    void forwardsCanonicalUuidForPixDomainTransfer() {
+        GatewayIdempotencyFilter.GatewayIdempotencyMetrics metrics =
+                new GatewayIdempotencyFilter.GatewayIdempotencyMetrics(4);
+        GatewayIdempotencyFilter filter =
+                new GatewayIdempotencyFilter(metrics);
+        MockServerWebExchange exchange = exchange(
+                GatewayIdempotencyFilter.PIX_ROUTE,
+                HttpMethod.POST,
+                PIX_TRANSFER_PATH,
+                UPPERCASE_KEY);
+        AtomicInteger forwarded = new AtomicInteger();
+
+        filter.filter(exchange, request -> {
+            forwarded.incrementAndGet();
+            assertEquals(
+                    VALID_KEY,
+                    request.getRequest().getHeaders().getFirst(
+                            GatewayIdempotencyFilter.IDEMPOTENCY_KEY));
+            return Mono.empty();
+        }).block(TIMEOUT);
+
+        assertEquals(1, forwarded.get());
+        assertEquals(1, metrics.snapshot().route("pix-transfer").acceptedCount());
+    }
+
+    @Test
+    void pixDomainTransferSemChaveNaoChegaAoServico() {
+        GatewayIdempotencyFilter.GatewayIdempotencyMetrics metrics =
+                new GatewayIdempotencyFilter.GatewayIdempotencyMetrics(4);
+        GatewayIdempotencyFilter filter =
+                new GatewayIdempotencyFilter(metrics);
+        MockServerWebExchange exchange = exchange(
+                GatewayIdempotencyFilter.PIX_ROUTE,
+                HttpMethod.POST,
+                PIX_TRANSFER_PATH,
+                null);
+        AtomicInteger forwarded = new AtomicInteger();
+
+        filter.filter(exchange, ignored -> {
+            forwarded.incrementAndGet();
+            return Mono.empty();
+        }).block(TIMEOUT);
+
+        assertEquals(0, forwarded.get());
+        assertEquals(HttpStatus.BAD_REQUEST, exchange.getResponse().getStatusCode());
+        assertEquals(1, metrics.snapshot().route("pix-transfer").missingCount());
     }
 
     @Test
@@ -246,14 +297,18 @@ class GatewayIdempotencyFilterTest {
                 "ledger-service",
                 HttpMethod.HEAD,
                 LEDGER_PIX_TRANSFER_PATH);
+        assertPassesUnprotected(
+                GatewayIdempotencyFilter.PIX_ROUTE,
+                HttpMethod.GET,
+                PIX_TRANSFER_PATH);
     }
 
     @Test
     void doesNotRequireKeyForOtherRoutesOrPaths() {
         assertPassesUnprotected(
-                "pix-service",
+                GatewayIdempotencyFilter.PIX_ROUTE,
                 HttpMethod.POST,
-                "/api/pix/transferencias");
+                "/api/pix/chaves");
         assertPassesUnprotected(
                 "credit-service",
                 HttpMethod.POST,
