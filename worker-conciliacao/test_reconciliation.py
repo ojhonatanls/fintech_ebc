@@ -32,6 +32,18 @@ class ReconciliationWorkflowTest(unittest.TestCase):
             ],
         }
 
+    def _seal_regulatory_report(self, report):
+        report["reportDigest"] = hashlib.sha256(
+            json.dumps(
+                report,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        return report
+
     def test_reconciles_bacen_etl_contract_against_settled_transactions(self):
         report = self._regulatory_report(2, 2, "200.00")
         transactions = [
@@ -46,6 +58,22 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         self.assertEqual(2, result.observed_count)
         self.assertEqual(Decimal("200.00"), result.observed_volume)
         self.assertEqual("a" * 64, result.source_digest)
+
+    def test_rejects_modified_report_aggregates_with_stale_digest(self):
+        report = self._seal_regulatory_report(
+            self._regulatory_report(2, 2, "200.00")
+        )
+        transactions = [
+            {"transaction_id": "PIX-001", "rail": "PIX", "amount": "100.00"},
+            {"transaction_id": "PIX-002", "rail": "PIX", "amount": "100.00"},
+        ]
+        result = BacenReportReconciler().reconcile(report, transactions)
+        self.assertTrue(result.is_reconciled)
+
+        report["settledVolume"] = "199.99"
+
+        with self.assertRaisesRegex(ValueError, "report digest validation"):
+            BacenReportReconciler().reconcile(report, transactions)
 
     def test_consumes_java_ledger_outbox_event_and_validates_digest(self):
         report = self._regulatory_report(1, 1, "100.00")
