@@ -50,5 +50,4 @@ O conceito de **Synthetic Legacy Engineering (SLE)** e a estrutura pedagógica d
 ---
 
 ### Documentação Relacionada
-* Para conhecer a proposta institucional da plataforma, acesse o **[README.md](README.md)**.
 * Para consultar as diretrizes técnicas e o padrão de arquitetura alvo, acesse o **[CONTRIBUTING.md](CONTRIBUTING.md)**.
