@@ -1,6 +1,7 @@
 package br.com.ebc.core.limite;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 public record LimitePixResponse(
@@ -10,5 +11,11 @@ public record LimitePixResponse(
         BigDecimal limiteDiarioPendente,
         LocalDateTime limiteDiarioEfetivoEm,
         BigDecimal limiteNoturnoPendente,
-        LocalDateTime limiteNoturnoEfetivoEm) {
+        LocalDateTime limiteNoturnoEfetivoEm,
+        BigDecimal utilizadoDiario,
+        BigDecimal restanteDiario,
+        BigDecimal utilizadoNoturno,
+        BigDecimal restanteNoturno,
+        LocalDate dataJanelaNoturna,
+        boolean periodoNoturno) {
 }
