@@ -54,6 +54,18 @@ public class FaturaCartao {
     @Column(name = "paga_em")
     private LocalDateTime pagaEm;
 
+    @Column(name = "pagamento_minimo", nullable = false)
+    private BigDecimal pagamentoMinimo;
+
+    @Column(name = "saldo_rotativo", nullable = false)
+    private BigDecimal saldoRotativo;
+
+    @Column(name = "juros_rotativo", nullable = false)
+    private BigDecimal jurosRotativo;
+
+    @Column(name = "saldo_proxima_fatura", nullable = false)
+    private BigDecimal saldoProximaFatura;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public UUID getFaturaId() { return faturaId; }
@@ -76,4 +88,12 @@ public class FaturaCartao {
     public void setFechadaEm(LocalDateTime fechadaEm) { this.fechadaEm = fechadaEm; }
     public LocalDateTime getPagaEm() { return pagaEm; }
     public void setPagaEm(LocalDateTime pagaEm) { this.pagaEm = pagaEm; }
+    public BigDecimal getPagamentoMinimo() { return pagamentoMinimo; }
+    public void setPagamentoMinimo(BigDecimal pagamentoMinimo) { this.pagamentoMinimo = pagamentoMinimo; }
+    public BigDecimal getSaldoRotativo() { return saldoRotativo; }
+    public void setSaldoRotativo(BigDecimal saldoRotativo) { this.saldoRotativo = saldoRotativo; }
+    public BigDecimal getJurosRotativo() { return jurosRotativo; }
+    public void setJurosRotativo(BigDecimal jurosRotativo) { this.jurosRotativo = jurosRotativo; }
+    public BigDecimal getSaldoProximaFatura() { return saldoProximaFatura; }
+    public void setSaldoProximaFatura(BigDecimal saldoProximaFatura) { this.saldoProximaFatura = saldoProximaFatura; }
 }
