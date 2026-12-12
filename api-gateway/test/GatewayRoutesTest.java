@@ -55,4 +55,16 @@ class GatewayRoutesTest {
         assertTrue(Boolean.TRUE.equals(
                 Mono.from(rota.getPredicate().apply(exchange)).block(Duration.ofSeconds(5))));
     }
+
+    @Test
+    void reconheceTransferenciaPixNaRotaDoDominioPix() {
+        Route rota = routeLocator.getRoutes()
+                .filter(route -> "pix-service".equals(route.getId()))
+                .blockFirst(Duration.ofSeconds(5));
+        var exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.post("/api/pix/transferencias").build());
+
+        assertTrue(Boolean.TRUE.equals(
+                Mono.from(rota.getPredicate().apply(exchange)).block(Duration.ofSeconds(5))));
+    }
 }
