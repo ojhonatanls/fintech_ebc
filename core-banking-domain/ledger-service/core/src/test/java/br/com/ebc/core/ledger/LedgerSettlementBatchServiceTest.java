@@ -37,6 +37,9 @@ class LedgerSettlementBatchServiceTest {
     private TransacaoRepository transacaoRepository;
 
     @Mock
+    private LancamentoContabilRepository lancamentoRepository;
+
+    @Mock
     private LedgerSettlementBatchRepository batchRepository;
 
     @Mock
@@ -63,6 +66,9 @@ class LedgerSettlementBatchServiceTest {
                 DATA_REFERENCIA.atStartOfDay(),
                 DATA_REFERENCIA.plusDays(1).atStartOfDay()))
                 .thenReturn(transacoes);
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(41L, 42L)))
+                .thenReturn(lancamentosEquilibrados(transacoes));
         when(eventPublisher.prepareBatch(
                 eq("EBC-SETTLE-20261211"), eq(DATA_REFERENCIA), anyCollection()))
                 .thenAnswer(invocation -> {
@@ -142,12 +148,56 @@ class LedgerSettlementBatchServiceTest {
         when(transacaoRepository.buscarParaConciliacaoDiaria(
                 any(), any(), any(), any()))
                 .thenReturn(List.of(transacao(41L, "PIX", "12.50", 10, 15)));
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(41L)))
+                .thenReturn(lancamentosEquilibrados(
+                        List.of(transacao(41L, "PIX", "12.50", 10, 15))));
         when(eventPublisher.prepareBatch(any(), any(), anyCollection())).thenReturn(lote);
         when(eventPublisher.publishBatch(lote))
                 .thenThrow(new IllegalStateException("outbox indisponivel"));
 
         assertThrows(IllegalStateException.class, () -> service.processarData(DATA_REFERENCIA));
 
+        verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
+    }
+
+    @Test
+    void naoPublicaLoteQuandoLancamentosContabeisNaoEquilibramTransacao() {
+        Transacao transacao = transacao(41L, "PIX", "12.50", 10, 15);
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any()))
+                .thenReturn(List.of(transacao));
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(41L)))
+                .thenReturn(List.of(
+                        lancamento(transacao, "DEBITO",
+                                transacao.getContaOrigemId(), "12.50"),
+                        lancamento(transacao, "CREDITO",
+                                transacao.getContaDestinoId(), "12.49")));
+
+        assertThrows(IllegalStateException.class, () -> service.processarData(DATA_REFERENCIA));
+
+        verify(eventPublisher, never()).prepareBatch(any(), any(), anyCollection());
+        verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
+    }
+
+    @Test
+    void naoPublicaLoteQuandoTransacaoNaoPossuiLancamentosContabeis() {
+        Transacao transacao = transacao(41L, "PIX", "12.50", 10, 15);
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any()))
+                .thenReturn(List.of(transacao));
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(41L)))
+                .thenReturn(List.of());
+
+        assertThrows(IllegalStateException.class, () -> service.processarData(DATA_REFERENCIA));
+
+        verify(eventPublisher, never()).prepareBatch(any(), any(), anyCollection());
         verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
     }
 
@@ -200,6 +250,40 @@ class LedgerSettlementBatchServiceTest {
         transacao.setStatus("CONCLUIDA");
         transacao.setValor(new BigDecimal(valor));
         transacao.setCriadoEm(DATA_REFERENCIA.atTime(hora, minuto));
+        transacao.setContaOrigemId(id + 100);
+        transacao.setContaDestinoId(id + 200);
         return transacao;
+    }
+
+    private List<LancamentoContabil> lancamentosEquilibrados(
+            List<Transacao> transacoes) {
+        return transacoes.stream()
+                .flatMap(transacao -> List.of(
+                        lancamento(
+                                transacao,
+                                "DEBITO",
+                                transacao.getContaOrigemId(),
+                                transacao.getValor().toPlainString()),
+                        lancamento(
+                                transacao,
+                                "CREDITO",
+                                transacao.getContaDestinoId(),
+                                transacao.getValor().toPlainString()))
+                        .stream())
+                .toList();
+    }
+
+    private LancamentoContabil lancamento(
+            Transacao transacao,
+            String lado,
+            Long contaId,
+            String valor) {
+        LancamentoContabil lancamento = new LancamentoContabil();
+        lancamento.setTransacaoId(transacao.getId());
+        lancamento.setContaId(contaId);
+        lancamento.setLado(lado);
+        lancamento.setValor(new BigDecimal(valor));
+        lancamento.setCriadoEm(transacao.getCriadoEm());
+        return lancamento;
     }
 }
