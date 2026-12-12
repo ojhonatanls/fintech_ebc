@@ -6,6 +6,7 @@ import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.OutboxEventService;
+import br.com.ebc.pix.engine.PixLimitCalculatorService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -14,7 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +37,8 @@ public class LimitePixConfiguracaoService {
     private final ContaRepository contaRepository;
     private final LimitePixConfiguracaoRepository configuracaoRepository;
     private final LimitePixAlteracaoRepository alteracaoRepository;
+    private final LimiteDiarioRepository limiteDiarioRepository;
+    private final LimiteNoturnoPixRepository limiteNoturnoRepository;
     private final OutboxEventService outboxEventService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private Clock clock = Clock.system(FUSO_PIX);
@@ -43,11 +48,15 @@ public class LimitePixConfiguracaoService {
             ContaRepository contaRepository,
             LimitePixConfiguracaoRepository configuracaoRepository,
             LimitePixAlteracaoRepository alteracaoRepository,
+            LimiteDiarioRepository limiteDiarioRepository,
+            LimiteNoturnoPixRepository limiteNoturnoRepository,
             OutboxEventService outboxEventService) {
         this.clienteRepository = clienteRepository;
         this.contaRepository = contaRepository;
         this.configuracaoRepository = configuracaoRepository;
         this.alteracaoRepository = alteracaoRepository;
+        this.limiteDiarioRepository = limiteDiarioRepository;
+        this.limiteNoturnoRepository = limiteNoturnoRepository;
         this.outboxEventService = outboxEventService;
     }
 
@@ -150,7 +159,7 @@ public class LimitePixConfiguracaoService {
     }
 
     private LimitePixResponse resposta(LimitePixConfiguracao configuracao, Long contaId) {
-        return new LimitePixResponse(
+        return resposta(
                 contaId,
                 configuracao.getLimiteDiario(),
                 configuracao.getLimiteNoturno(),
@@ -161,7 +170,7 @@ public class LimitePixConfiguracaoService {
     }
 
     private LimitePixResponse padrao(Long contaId) {
-        return new LimitePixResponse(
+        return resposta(
                 contaId,
                 LIMITE_DIARIO_PADRAO,
                 LIMITE_NOTURNO_PADRAO,
@@ -169,6 +178,50 @@ public class LimitePixConfiguracaoService {
                 null,
                 null,
                 null);
+    }
+
+    private LimitePixResponse resposta(
+            Long contaId,
+            BigDecimal limiteDiario,
+            BigDecimal limiteNoturno,
+            BigDecimal limiteDiarioPendente,
+            LocalDateTime limiteDiarioEfetivoEm,
+            BigDecimal limiteNoturnoPendente,
+            LocalDateTime limiteNoturnoEfetivoEm) {
+        OffsetDateTime instante = OffsetDateTime.now(clock);
+        LocalDate dataLocal = instante.atZoneSameInstant(FUSO_PIX).toLocalDate();
+        PixLimitCalculatorService calculadora = new PixLimitCalculatorService(
+                limiteDiario, limiteNoturno, FUSO_PIX);
+        LocalDate dataJanelaNoturna = calculadora.nightWindowDate(instante);
+        LimiteDiario consumoDiario =
+                limiteDiarioRepository.findByContaIdAndData(contaId, dataLocal);
+        LimiteNoturnoPix consumoNoturno =
+                limiteNoturnoRepository.findByContaIdAndDataJanela(contaId, dataJanelaNoturna);
+        BigDecimal utilizadoDiario = consumoDiario == null || consumoDiario.getTotal() == null
+                ? BigDecimal.ZERO.setScale(2)
+                : consumoDiario.getTotal();
+        BigDecimal utilizadoNoturno = consumoNoturno == null || consumoNoturno.getTotal() == null
+                ? BigDecimal.ZERO.setScale(2)
+                : consumoNoturno.getTotal();
+        return new LimitePixResponse(
+                contaId,
+                limiteDiario,
+                limiteNoturno,
+                limiteDiarioPendente,
+                limiteDiarioEfetivoEm,
+                limiteNoturnoPendente,
+                limiteNoturnoEfetivoEm,
+                utilizadoDiario,
+                restante(limiteDiario, utilizadoDiario),
+                utilizadoNoturno,
+                restante(limiteNoturno, utilizadoNoturno),
+                dataJanelaNoturna,
+                calculadora.isNightPeriod(instante));
+    }
+
+    private BigDecimal restante(BigDecimal limite, BigDecimal utilizado) {
+        return limite.subtract(utilizado).max(BigDecimal.ZERO)
+                .setScale(2, RoundingMode.UNNECESSARY);
     }
 
     private LimitePixConfiguracao novaConfiguracao(Long contaId, LocalDateTime agora) {
