@@ -45,9 +45,17 @@ public class PixEngine {
 
     public PixResponse processarPix(PixRequest request) {
         validateRequest(request);
+        return processar(request, UUID.randomUUID().toString());
+    }
 
+    public PixResponse processarPix(PixRequest request, UUID chaveIdempotencia) {
+        validateRequest(request);
+        validateIdempotencyKey(chaveIdempotencia);
+        return processar(request, chaveIdempotencia.toString());
+    }
+
+    private PixResponse processar(PixRequest request, String endToEndId) {
         checkNightTimeLimits(request.getValor());
-        String endToEndId = UUID.randomUUID().toString();
         String ownerId = pixKeyLookup.buscarTitularDaChave(request.getChavePix());
         if (ownerId == null || ownerId.isBlank()) {
             throw new IllegalStateException("Titular da chave PIX nao localizado");
@@ -57,6 +65,15 @@ public class PixEngine {
                 request.getValor(), endToEndId, ownerId);
 
         return new PixResponse(endToEndId, spiStatus, LocalDateTime.now(clock));
+    }
+
+    private void validateIdempotencyKey(UUID chaveIdempotencia) {
+        if (chaveIdempotencia == null
+                || (chaveIdempotencia.getMostSignificantBits() == 0L
+                && chaveIdempotencia.getLeastSignificantBits() == 0L)) {
+            throw new IllegalArgumentException(
+                    "Idempotency-Key deve ser um UUID nao nulo.");
+        }
     }
 
     private void validateRequest(PixRequest request) {
