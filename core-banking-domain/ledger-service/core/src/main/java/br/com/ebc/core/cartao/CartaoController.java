@@ -51,4 +51,30 @@ public class CartaoController {
 
     @Autowired
     private CartaoRepository cartaoRepository;
+
+    @Autowired
+    private CartaoPreAutorizacaoService preAutorizacaoService;
+
+    @PostMapping("/{cartaoId}/pre-autorizacoes")
+    public ResponseEntity<CartaoPreAutorizacaoResponse> autorizar(
+            @PathVariable Long cartaoId,
+            @RequestBody CartaoPreAutorizacaoRequest request) {
+        return ResponseEntity.ok(preAutorizacaoService.autorizar(cartaoId, request));
+    }
+
+    @PostMapping("/{cartaoId}/pre-autorizacoes/{retencaoId}/capturas")
+    public ResponseEntity<CartaoPreAutorizacaoCaptura> capturar(
+            @PathVariable Long cartaoId,
+            @PathVariable java.util.UUID retencaoId,
+            @RequestBody CartaoCapturaRequest request) {
+        return ResponseEntity.ok(preAutorizacaoService.capturar(retencaoId, request));
+    }
+
+    @PostMapping("/{cartaoId}/pre-autorizacoes/{retencaoId}/cancelamentos")
+    public ResponseEntity<CartaoPreAutorizacaoResponse> cancelar(
+            @PathVariable Long cartaoId,
+            @PathVariable java.util.UUID retencaoId,
+            @RequestBody CartaoCancelarRetencaoRequest request) {
+        return ResponseEntity.ok(preAutorizacaoService.cancelar(retencaoId, request));
+    }
 }
