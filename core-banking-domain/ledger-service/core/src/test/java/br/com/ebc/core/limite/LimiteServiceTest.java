@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 class LimiteServiceTest {
@@ -36,8 +38,19 @@ class LimiteServiceTest {
     @Mock
     private LimiteNoturnoPixRepository limiteNoturnoRepository;
 
+    @Mock
+    private LimitePixConfiguracaoService limitePixConfiguracaoService;
+
     @InjectMocks
     private LimiteService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void configurarLimitesPadrao() {
+        lenient().when(limitePixConfiguracaoService.obterLimitesAtivos(
+                anyLong(), any(LocalDateTime.class)))
+                .thenReturn(new LimitePixConfiguracaoService.LimitesAtivos(
+                        new BigDecimal("20000.00"), new BigDecimal("1000.00")));
+    }
 
     @Test
     void consomeLimiteDeContaSemRegistroHoje() {
@@ -172,6 +185,24 @@ class LimiteServiceTest {
         fixarRelogio("2026-12-07T21:00:00Z");
         LimiteDiario diario = limiteDiario(1L, LocalDate.of(2026, 12, 7), "19999.99");
         when(repo.findByContaIdAndData(1L, LocalDate.of(2026, 12, 7))).thenReturn(diario);
+
+        BusinessException erro = assertThrows(BusinessException.class,
+                () -> service.consumirPix(1L, new BigDecimal("0.02")));
+
+        assertEquals("Limite diario PIX excedido.", erro.getMessage());
+        verify(repo, never()).save(any(LimiteDiario.class));
+        verifyNoInteractions(limiteNoturnoRepository);
+    }
+
+    @Test
+    void aplicaLimiteDiarioPersonalizadoAoAutorizarPix() {
+        fixarRelogio("2026-12-07T21:00:00Z");
+        LimiteDiario diario = limiteDiario(1L, LocalDate.of(2026, 12, 7), "149.99");
+        when(repo.findByContaIdAndData(1L, LocalDate.of(2026, 12, 7))).thenReturn(diario);
+        when(limitePixConfiguracaoService.obterLimitesAtivos(
+                1L, LocalDateTime.of(2026, 12, 7, 21, 0)))
+                .thenReturn(new LimitePixConfiguracaoService.LimitesAtivos(
+                        new BigDecimal("150.00"), new BigDecimal("1000.00")));
 
         BusinessException erro = assertThrows(BusinessException.class,
                 () -> service.consumirPix(1L, new BigDecimal("0.02")));
