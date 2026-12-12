@@ -39,6 +39,17 @@ public class LimiteController {
         return limitePixConfiguracaoService.solicitar(emailTitular, contaId, request);
     }
 
+    @PostMapping("/{contaId}/pix/avaliar")
+    public LimitePixAvaliacaoResponse avaliarPix(
+            @PathVariable Long contaId,
+            @AuthenticationPrincipal String emailTitular,
+            @RequestBody LimitePixAvaliacaoRequest request) {
+        return limiteService.avaliarPix(
+                contaId,
+                emailTitular,
+                request == null ? null : request.valor());
+    }
+
     @GetMapping("/{contaId}/pix/historico")
     public List<LimitePixAlteracaoResponse> historicoLimitesPix(
             @PathVariable Long contaId,
