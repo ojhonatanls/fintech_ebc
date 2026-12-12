@@ -33,7 +33,7 @@ public final class PixMedRefundNotificationOrchestrator {
         this(refundProcessor, Clock.systemUTC());
     }
 
-    PixMedRefundNotificationOrchestrator(
+    public PixMedRefundNotificationOrchestrator(
             PixMedRefundProcessor refundProcessor,
             Clock clock) {
         this.refundProcessor = Objects.requireNonNull(
@@ -60,6 +60,50 @@ public final class PixMedRefundNotificationOrchestrator {
                 publisher,
                 "O publicador de notificações deve ser informado.");
         return execute(request, gateway, recipientId, publisher);
+    }
+
+    public RefundNotificationEvent createCompletedEvent(
+            PixMedRefundProcessor.RefundCommand command,
+            String protocol,
+            String recipientId) {
+        Objects.requireNonNull(command, "O comando MED deve ser informado.");
+        String endToEndId = requiredText(
+                command.originalEndToEndId(),
+                "O EndToEndId original");
+        String refundId = requiredText(
+                command.refundId(),
+                "O identificador da devolução");
+        BigDecimal amount = positiveAmount(command.amount());
+        PixMedRefundProcessor.RefundReason reason = Objects.requireNonNull(
+                command.reason(),
+                "O motivo MED deve ser informado.");
+        Instant receivedAt = Objects.requireNonNull(
+                command.receivedAt(),
+                "O instante de recebimento deve ser informado.");
+        String normalizedProtocol = requiredText(
+                protocol,
+                "O protocolo da devolução");
+        String normalizedRecipient = requiredText(
+                recipientId,
+                "O destinatário da notificação");
+        PixMedRefundProcessor.RefundCommand normalizedCommand =
+                new PixMedRefundProcessor.RefundCommand(
+                        endToEndId,
+                        refundId,
+                        amount,
+                        reason,
+                        receivedAt);
+        PixMedRefundProcessor.RefundReceipt receipt =
+                new PixMedRefundProcessor.RefundReceipt(
+                        refundId,
+                        amount,
+                        PixMedRefundProcessor.RefundStatus.COMPLETED,
+                        normalizedProtocol);
+        return createEvent(
+                normalizedCommand,
+                receipt,
+                normalizedRecipient,
+                Instant.now(clock));
     }
 
     public RefundBatchSummary summarize(
@@ -282,6 +326,16 @@ public final class PixMedRefundNotificationOrchestrator {
             throw new IllegalArgumentException(name + " deve ser informado.");
         }
         return value.trim();
+    }
+
+    private BigDecimal positiveAmount(BigDecimal amount) {
+        if (amount == null
+                || amount.signum() <= 0
+                || amount.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException(
+                    "O valor da devolução deve ser positivo e ter no máximo duas casas decimais.");
+        }
+        return amount.setScale(2, RoundingMode.UNNECESSARY);
     }
 
     @FunctionalInterface
