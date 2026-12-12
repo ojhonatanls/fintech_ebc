@@ -126,6 +126,10 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
         self.assertEqual(1000, assessment.score)
         self.assertEqual(("RESTRICTED_PARTY_MATCH",), assessment.alert_types)
         self.assertIn("AML_RESTRICTED_PARTY_MATCH", assessment.factors)
+        self.assertEqual(
+            tuple(f"AML_{alert_type}" for alert_type in assessment.alert_types),
+            tuple(factor for factor in assessment.factors if factor.startswith("AML_")),
+        )
 
     def test_suspicious_structuring_requires_manual_review(self):
         base = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
