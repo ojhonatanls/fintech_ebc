@@ -5,9 +5,11 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.OutboxEventService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,8 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +49,12 @@ class LimitePixConfiguracaoServiceTest {
     @Mock
     private LimitePixConfiguracaoRepository configuracaoRepository;
 
+    @Mock
+    private LimitePixAlteracaoRepository alteracaoRepository;
+
+    @Mock
+    private OutboxEventService outboxEventService;
+
     @InjectMocks
     private LimitePixConfiguracaoService service;
 
@@ -58,11 +68,13 @@ class LimitePixConfiguracaoServiceTest {
         lenient().when(contaRepository.findById(41L)).thenReturn(Optional.of(conta()));
         lenient().when(contaRepository.findByIdForUpdate(41L))
                 .thenReturn(Optional.of(conta()));
+        lenient().when(alteracaoRepository.save(any(LimitePixAlteracao.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
     }
 
     @Test
     void consultaLimitesPadraoSemCriarConfiguracaoPersistida() {
-        when(configuracaoRepository.findById(41L)).thenReturn(Optional.empty());
+        when(configuracaoRepository.findByIdForUpdate(41L)).thenReturn(Optional.empty());
 
         LimitePixResponse resposta = service.consultar("cliente@ebc.com", 41L);
 
@@ -76,7 +88,7 @@ class LimitePixConfiguracaoServiceTest {
 
     @Test
     void aplicaReducoesImediatamenteEAgendaAumentosParaVinteEQuatroHoras() {
-        when(configuracaoRepository.findById(41L))
+        when(configuracaoRepository.findByIdForUpdate(41L))
                 .thenReturn(Optional.of(configuracao("12000.00", "800.00")));
         when(configuracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -103,7 +115,7 @@ class LimitePixConfiguracaoServiceTest {
         configuracao.setLimiteDiarioEfetivoEm(AGORA.plusHours(24));
         configuracao.setLimiteNoturnoPendente(new BigDecimal("1000.00"));
         configuracao.setLimiteNoturnoEfetivoEm(AGORA.plusHours(24));
-        when(configuracaoRepository.findById(41L)).thenReturn(Optional.of(configuracao));
+        when(configuracaoRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(configuracao));
 
         LimitePixConfiguracaoService.LimitesAtivos ativos =
                 service.obterLimitesAtivos(41L, AGORA.plusHours(23));
@@ -118,7 +130,7 @@ class LimitePixConfiguracaoServiceTest {
         LimitePixConfiguracao configuracao = configuracao("20000.00", "800.00");
         configuracao.setLimiteNoturnoPendente(new BigDecimal("1000.00"));
         configuracao.setLimiteNoturnoEfetivoEm(AGORA);
-        when(configuracaoRepository.findById(41L)).thenReturn(Optional.of(configuracao));
+        when(configuracaoRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(configuracao));
         when(configuracaoRepository.save(configuracao)).thenReturn(configuracao);
 
         LimitePixConfiguracaoService.LimitesAtivos ativos =
@@ -136,7 +148,7 @@ class LimitePixConfiguracaoServiceTest {
         LocalDateTime prazoOriginal = AGORA.plusHours(20);
         configuracao.setLimiteNoturnoPendente(new BigDecimal("1000.00"));
         configuracao.setLimiteNoturnoEfetivoEm(prazoOriginal);
-        when(configuracaoRepository.findById(41L)).thenReturn(Optional.of(configuracao));
+        when(configuracaoRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(configuracao));
         when(configuracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         LimitePixResponse resposta = service.solicitar(
@@ -150,12 +162,88 @@ class LimitePixConfiguracaoServiceTest {
     }
 
     @Test
+    void registraAlteracoesDeLimiteEPublicaEventosNaOutbox() {
+        when(configuracaoRepository.findByIdForUpdate(41L))
+                .thenReturn(Optional.of(configuracao("12000.00", "800.00")));
+        when(configuracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(alteracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.solicitar(
+                "cliente@ebc.com",
+                41L,
+                new LimitePixRequest(
+                        new BigDecimal("10000.00"),
+                        new BigDecimal("1000.00")));
+
+        ArgumentCaptor<LimitePixAlteracao> alteracoes =
+                ArgumentCaptor.forClass(LimitePixAlteracao.class);
+        verify(alteracaoRepository, times(2)).save(alteracoes.capture());
+        assertAll(
+                () -> assertEquals(LimitePixAlteracao.DIARIO,
+                        alteracoes.getAllValues().get(0).getTipo()),
+                () -> assertEquals(LimitePixAlteracao.APLICADA,
+                        alteracoes.getAllValues().get(0).getStatus()),
+                () -> assertEquals(new BigDecimal("12000.00"),
+                        alteracoes.getAllValues().get(0).getValorAnterior()),
+                () -> assertEquals(new BigDecimal("10000.00"),
+                        alteracoes.getAllValues().get(0).getValorSolicitado()),
+                () -> assertEquals(LimitePixAlteracao.PENDENTE,
+                        alteracoes.getAllValues().get(1).getStatus()),
+                () -> assertEquals(AGORA.plusHours(24),
+                        alteracoes.getAllValues().get(1).getEfetivoEm()));
+
+        ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
+        verify(outboxEventService, times(2)).enfileirar(
+                eq("PIX_LIMITE_ALTERACAO"), eq(41L), payloads.capture());
+        assertEquals(2, payloads.getAllValues().size());
+        org.junit.jupiter.api.Assertions.assertTrue(
+                payloads.getAllValues().get(0).contains("\"status\":\"APLICADA\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                payloads.getAllValues().get(1).contains("\"status\":\"PENDENTE\""));
+    }
+
+    @Test
+    void confirmaNaTrilhaEOutboxQuandoAumentoPendenteSeTornaEfetivo() {
+        LimitePixConfiguracao configuracao = configuracao("20000.00", "800.00");
+        configuracao.setLimiteNoturnoPendente(new BigDecimal("1000.00"));
+        configuracao.setLimiteNoturnoEfetivoEm(AGORA);
+        LimitePixAlteracao alteracao = alteracao(
+                LimitePixAlteracao.NOTURNO,
+                LimitePixAlteracao.PENDENTE,
+                "800.00",
+                "1000.00");
+        when(configuracaoRepository.findByIdForUpdate(41L)).thenReturn(Optional.of(configuracao));
+        when(configuracaoRepository.save(configuracao)).thenReturn(configuracao);
+        when(alteracaoRepository.findTopByContaIdAndTipoAndStatusOrderBySolicitadoEmDescIdDesc(
+                41L, LimitePixAlteracao.NOTURNO, LimitePixAlteracao.PENDENTE))
+                .thenReturn(Optional.of(alteracao));
+        when(alteracaoRepository.save(alteracao)).thenReturn(alteracao);
+
+        service.obterLimitesAtivos(41L, AGORA);
+
+        assertEquals(LimitePixAlteracao.APLICADA, alteracao.getStatus());
+        assertEquals(AGORA, alteracao.getFinalizadaEm());
+        verify(outboxEventService).enfileirar(
+                eq("PIX_LIMITE_ALTERACAO"), eq(41L), any(String.class));
+    }
+
+    @Test
     void reducaoDeLimiteCancelaAumentoPendente() {
         LimitePixConfiguracao configuracao = configuracao("20000.00", "500.00");
         configuracao.setLimiteNoturnoPendente(new BigDecimal("900.00"));
         configuracao.setLimiteNoturnoEfetivoEm(AGORA.plusHours(12));
-        when(configuracaoRepository.findById(41L)).thenReturn(Optional.of(configuracao));
+        LimitePixAlteracao pendente = alteracao(
+                LimitePixAlteracao.NOTURNO,
+                LimitePixAlteracao.PENDENTE,
+                "500.00",
+                "900.00");
+        when(configuracaoRepository.findByIdForUpdate(41L))
+                .thenReturn(Optional.of(configuracao));
         when(configuracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(alteracaoRepository.findTopByContaIdAndTipoAndStatusOrderBySolicitadoEmDescIdDesc(
+                41L, LimitePixAlteracao.NOTURNO, LimitePixAlteracao.PENDENTE))
+                .thenReturn(Optional.of(pendente));
+        when(alteracaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         LimitePixResponse resposta = service.solicitar(
                 "cliente@ebc.com",
@@ -167,6 +255,26 @@ class LimitePixConfiguracaoServiceTest {
         assertEquals(new BigDecimal("400.00"), resposta.limiteNoturno());
         assertNull(resposta.limiteNoturnoPendente());
         assertNull(resposta.limiteNoturnoEfetivoEm());
+        assertEquals(LimitePixAlteracao.CANCELADA, pendente.getStatus());
+        verify(alteracaoRepository, times(2)).save(any(LimitePixAlteracao.class));
+    }
+
+    @Test
+    void historicoRetornaApenasAlteracoesDaContaAutorizada() {
+        LimitePixAlteracao alteracao = alteracao(
+                LimitePixAlteracao.DIARIO,
+                LimitePixAlteracao.APLICADA,
+                "20000.00",
+                "12000.00");
+        when(alteracaoRepository.findTop50ByContaIdOrderBySolicitadoEmDescIdDesc(41L))
+                .thenReturn(List.of(alteracao));
+
+        List<LimitePixAlteracaoResponse> historico =
+                service.historico("cliente@ebc.com", 41L);
+
+        assertEquals(1, historico.size());
+        assertEquals(LimitePixAlteracao.DIARIO, historico.get(0).tipo());
+        assertEquals(new BigDecimal("12000.00"), historico.get(0).valorSolicitado());
     }
 
     @Test
@@ -178,7 +286,7 @@ class LimitePixConfiguracaoServiceTest {
         assertThrows(BusinessException.class,
                 () -> service.consultar("cliente@ebc.com", 41L));
 
-        verify(configuracaoRepository, never()).findById(41L);
+        verify(configuracaoRepository, never()).findByIdForUpdate(41L);
         verify(configuracaoRepository, never()).save(any());
     }
 
@@ -221,5 +329,21 @@ class LimitePixConfiguracaoServiceTest {
         configuracao.setLimiteNoturno(new BigDecimal(noturno));
         configuracao.setAtualizadoEm(AGORA);
         return configuracao;
+    }
+
+    private LimitePixAlteracao alteracao(
+            String tipo,
+            String status,
+            String anterior,
+            String solicitado) {
+        LimitePixAlteracao alteracao = new LimitePixAlteracao();
+        alteracao.setContaId(41L);
+        alteracao.setTipo(tipo);
+        alteracao.setValorAnterior(new BigDecimal(anterior));
+        alteracao.setValorSolicitado(new BigDecimal(solicitado));
+        alteracao.setStatus(status);
+        alteracao.setSolicitadoEm(AGORA);
+        alteracao.setEfetivoEm(AGORA.plusHours(24));
+        return alteracao;
     }
 }
