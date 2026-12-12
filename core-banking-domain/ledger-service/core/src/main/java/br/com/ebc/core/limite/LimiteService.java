@@ -10,13 +10,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 
 @Service
 public class LimiteService {
 
-    private static final BigDecimal LIMITE_DIARIO = new BigDecimal("20000.00");
     private static final ZoneId FUSO_PIX = ZoneId.of("America/Sao_Paulo");
 
     @Autowired
@@ -25,13 +25,14 @@ public class LimiteService {
     @Autowired
     private LimiteNoturnoPixRepository limiteNoturnoRepository;
 
-    private final PixLimitCalculatorService pixLimitCalculator =
-            new PixLimitCalculatorService();
+    @Autowired
+    private LimitePixConfiguracaoService limitePixConfiguracaoService;
+
     private Clock clock = Clock.system(FUSO_PIX);
 
     @Transactional
     public void consumir(Long contaId, BigDecimal valor) {
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(clock);
         LimiteDiario l = repo.findByContaIdAndData(contaId, hoje);
 
         if (l == null) {
@@ -42,7 +43,7 @@ public class LimiteService {
         }
 
         BigDecimal novo = l.getTotal().add(valor);
-        if (novo.compareTo(LIMITE_DIARIO) > 0) {
+        if (novo.compareTo(LimitePixConfiguracaoService.LIMITE_DIARIO_PADRAO) > 0) {
             throw new BusinessException("Limite diario excedido");
         }
 
@@ -70,11 +71,16 @@ public class LimiteService {
                 ? BigDecimal.ZERO.setScale(2)
                 : limiteDiario.getTotal();
 
-        boolean periodoNoturno = pixLimitCalculator.isNightPeriod(instante);
+        LimitePixConfiguracaoService.LimitesAtivos limites =
+                limitePixConfiguracaoService.obterLimitesAtivos(
+                        contaId, LocalDateTime.now(clock));
+        PixLimitCalculatorService calculadora = new PixLimitCalculatorService(
+                limites.diario(), limites.noturno(), FUSO_PIX);
+        boolean periodoNoturno = calculadora.isNightPeriod(instante);
         LimiteNoturnoPix limiteNoturno = null;
         BigDecimal totalNoturno = BigDecimal.ZERO.setScale(2);
         if (periodoNoturno) {
-            LocalDate dataJanela = pixLimitCalculator.nightWindowDate(instante);
+            LocalDate dataJanela = calculadora.nightWindowDate(instante);
             limiteNoturno = limiteNoturnoRepository
                     .findByContaIdAndDataJanela(contaId, dataJanela);
             if (limiteNoturno == null) {
@@ -85,7 +91,7 @@ public class LimiteService {
             }
         }
 
-        PixLimitCalculatorService.LimitDecision decisao = pixLimitCalculator.calcular(
+        PixLimitCalculatorService.LimitDecision decisao = calculadora.calcular(
                 valor,
                 totalDiario,
                 totalNoturno,
@@ -108,11 +114,23 @@ public class LimiteService {
     }
 
     public BigDecimal restante(Long contaId) {
-        LimiteDiario l = repo.findByContaIdAndData(contaId, LocalDate.now());
+        LimiteDiario l = repo.findByContaIdAndData(contaId, LocalDate.now(clock));
         if (l == null) {
-            return LIMITE_DIARIO;
+            return LimitePixConfiguracaoService.LIMITE_DIARIO_PADRAO;
         }
-        return LIMITE_DIARIO.subtract(l.getTotal());
+        return LimitePixConfiguracaoService.LIMITE_DIARIO_PADRAO.subtract(l.getTotal());
+    }
+
+    public BigDecimal restante(Long contaId, String emailTitular) {
+        limitePixConfiguracaoService.validarTitular(emailTitular, contaId);
+        LimitePixConfiguracaoService.LimitesAtivos limites =
+                limitePixConfiguracaoService.obterLimitesAtivos(
+                        contaId, LocalDateTime.now(clock));
+        LimiteDiario limite = repo.findByContaIdAndData(contaId, LocalDate.now(clock));
+        BigDecimal utilizado = limite == null || limite.getTotal() == null
+                ? BigDecimal.ZERO
+                : limite.getTotal();
+        return limites.diario().subtract(utilizado).max(BigDecimal.ZERO);
     }
 
     void setClock(Clock clock) {
