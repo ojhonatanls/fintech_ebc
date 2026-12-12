@@ -43,6 +43,9 @@ class LedgerSettlementBatchServiceTest {
     private LedgerSettlementBatchRepository batchRepository;
 
     @Mock
+    private LedgerSettlementBatchItemRepository itemRepository;
+
+    @Mock
     private LedgerSettlementEventPublisher eventPublisher;
 
     @InjectMocks
@@ -79,6 +82,12 @@ class LedgerSettlementBatchServiceTest {
                 });
         when(eventPublisher.publishBatch(lote)).thenReturn(evento);
         when(batchRepository.save(any(LedgerSettlementBatch.class)))
+                .thenAnswer(invocation -> {
+                    LedgerSettlementBatch registro = invocation.getArgument(0);
+                    registro.setId(77L);
+                    return registro;
+                });
+        when(itemRepository.saveAll(anyCollection()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         service.setClock(java.time.Clock.fixed(
                 java.time.Instant.parse("2026-12-12T05:10:00Z"),
@@ -104,6 +113,7 @@ class LedgerSettlementBatchServiceTest {
                 .findFirst().orElseThrow().rail());
         verify(eventPublisher).publishBatch(lote);
         verify(batchRepository).save(any(LedgerSettlementBatch.class));
+        verify(itemRepository).saveAll(anyCollection());
     }
 
     @Test
