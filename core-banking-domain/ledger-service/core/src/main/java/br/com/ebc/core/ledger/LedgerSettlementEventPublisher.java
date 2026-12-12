@@ -75,6 +75,11 @@ public class LedgerSettlementEventPublisher {
             LocalDate referenceDate,
             Collection<SettlementEntry> settlements) {
         SettlementBatch batch = prepareBatch(batchId, referenceDate, settlements);
+        return publishBatch(batch);
+    }
+
+    OutboxEvent publishBatch(SettlementBatch batch) {
+        Objects.requireNonNull(batch, "O lote de liquidação deve ser informado.");
         return outboxEventService.enfileirar(
                 BATCH_EVENT_TYPE,
                 batch.aggregateId(),
