@@ -25,12 +25,15 @@ public class OutboxEventService {
 
     private final OutboxEventRepository outboxRepository;
     private final OutboxEventAttemptRepository attemptRepository;
+    private final LedgerSettlementBatchRepository settlementBatchRepository;
 
     public OutboxEventService(
             OutboxEventRepository outboxRepository,
-            OutboxEventAttemptRepository attemptRepository) {
+            OutboxEventAttemptRepository attemptRepository,
+            LedgerSettlementBatchRepository settlementBatchRepository) {
         this.outboxRepository = outboxRepository;
         this.attemptRepository = attemptRepository;
+        this.settlementBatchRepository = settlementBatchRepository;
     }
 
     @Transactional
@@ -126,6 +129,7 @@ public class OutboxEventService {
                 leaseToken,
                 "outbox-publisher",
                 null);
+        atualizarEstadoLoteLiquidacao(evento, LedgerSettlementBatch.PUBLICADO);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -147,6 +151,7 @@ public class OutboxEventService {
                     leaseToken,
                     "outbox-publisher",
                     erro);
+            atualizarEstadoLoteLiquidacao(evento, LedgerSettlementBatch.FALHA_FINAL);
             return;
         }
         evento.setStatus(OutboxEvent.PENDENTE);
@@ -189,6 +194,7 @@ public class OutboxEventService {
                 null,
                 operador,
                 detalhe);
+        atualizarEstadoLoteLiquidacao(evento, LedgerSettlementBatch.ENFILEIRADO);
         return evento;
     }
 
@@ -261,6 +267,19 @@ public class OutboxEventService {
         attempt.setDetail(detail);
         attempt.setOccurredAt(LocalDateTime.now());
         attemptRepository.save(attempt);
+    }
+
+    private void atualizarEstadoLoteLiquidacao(OutboxEvent evento, String status) {
+        if (!LedgerSettlementEventPublisher.BATCH_EVENT_TYPE.equals(evento.getEventType())) {
+            return;
+        }
+        int atualizados = settlementBatchRepository.updateStatusByOutboxEventId(
+                evento.getId(),
+                status);
+        if (atualizados != 1) {
+            throw new IllegalStateException(
+                    "O lote de liquidação associado ao evento não foi encontrado.");
+        }
     }
 
     private String normalizarOperador(String operadorId) {
