@@ -13,7 +13,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -25,15 +27,18 @@ public class LedgerSettlementBatchService {
     private static final DateTimeFormatter SUFIXO_LOTE = DateTimeFormatter.BASIC_ISO_DATE;
 
     private final TransacaoRepository transacaoRepository;
+    private final LancamentoContabilRepository lancamentoRepository;
     private final LedgerSettlementBatchRepository batchRepository;
     private final LedgerSettlementEventPublisher eventPublisher;
     private Clock clock = Clock.system(FUSO_LEDGER);
 
     public LedgerSettlementBatchService(
             TransacaoRepository transacaoRepository,
+            LancamentoContabilRepository lancamentoRepository,
             LedgerSettlementBatchRepository batchRepository,
             LedgerSettlementEventPublisher eventPublisher) {
         this.transacaoRepository = transacaoRepository;
+        this.lancamentoRepository = lancamentoRepository;
         this.batchRepository = batchRepository;
         this.eventPublisher = eventPublisher;
     }
@@ -63,6 +68,7 @@ public class LedgerSettlementBatchService {
         if (transacoes.isEmpty()) {
             return Optional.empty();
         }
+        validarLancamentosContabeis(transacoes);
 
         List<LedgerSettlementEventPublisher.SettlementEntry> lancamentos =
                 new ArrayList<>(transacoes.size());
@@ -105,5 +111,69 @@ public class LedgerSettlementBatchService {
         }
         throw new IllegalArgumentException(
                 "A modalidade da transação não pode ser conciliada.");
+    }
+
+    private void validarLancamentosContabeis(List<Transacao> transacoes) {
+        List<Long> transacaoIds = transacoes.stream()
+                .map(Transacao::getId)
+                .toList();
+        List<LancamentoContabil> lancamentos =
+                lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                        transacaoIds);
+        Map<Long, List<LancamentoContabil>> porTransacao = new HashMap<>();
+        for (LancamentoContabil lancamento : lancamentos) {
+            porTransacao.computeIfAbsent(
+                    lancamento.getTransacaoId(),
+                    ignorado -> new ArrayList<>()).add(lancamento);
+        }
+        for (Transacao transacao : transacoes) {
+            List<LancamentoContabil> lancamentosDaTransacao = porTransacao.getOrDefault(
+                    transacao.getId(),
+                    List.of());
+            if (!possuiLancamentosEquilibrados(transacao, lancamentosDaTransacao)) {
+                throw new IllegalStateException(
+                        "A transação concluída não possui lançamentos contábeis equilibrados: "
+                                + transacao.getId());
+            }
+        }
+    }
+
+    private boolean possuiLancamentosEquilibrados(
+            Transacao transacao,
+            List<LancamentoContabil> lancamentos) {
+        if (transacao.getContaOrigemId() == null
+                || transacao.getContaDestinoId() == null
+                || transacao.getValor() == null
+                || lancamentos.size() != 2) {
+            return false;
+        }
+        BigDecimal totalDebitos = BigDecimal.ZERO;
+        BigDecimal totalCreditos = BigDecimal.ZERO;
+        boolean debitoNaOrigem = false;
+        boolean creditoNoDestino = false;
+        for (LancamentoContabil lancamento : lancamentos) {
+            if (lancamento.getContaId() == null
+                    || lancamento.getContaContabil() != null
+                    || lancamento.getValor() == null) {
+                return false;
+            }
+            if ("DEBITO".equals(lancamento.getLado())) {
+                totalDebitos = totalDebitos.add(lancamento.getValor());
+                debitoNaOrigem = transacao.getContaOrigemId().equals(
+                        lancamento.getContaId())
+                        && transacao.getValor().compareTo(lancamento.getValor()) == 0;
+            } else if ("CREDITO".equals(lancamento.getLado())) {
+                totalCreditos = totalCreditos.add(lancamento.getValor());
+                creditoNoDestino = transacao.getContaDestinoId().equals(
+                        lancamento.getContaId())
+                        && transacao.getValor().compareTo(lancamento.getValor()) == 0;
+            } else {
+                return false;
+            }
+        }
+        return debitoNaOrigem
+                && creditoNoDestino
+                && totalDebitos.compareTo(transacao.getValor()) == 0
+                && totalCreditos.compareTo(transacao.getValor()) == 0;
     }
 }
