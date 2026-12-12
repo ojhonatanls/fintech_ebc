@@ -37,7 +37,8 @@ public final class GatewayIdempotencyFilter implements GlobalFilter, Ordered {
             "/api/ledger/transferencias", "ledger-transfer",
             "/api/ledger/pix/transferencias", "ledger-pix-transfer");
     private static final Map<String, String> PIX_PROTECTED_PATHS = Map.of(
-            "/api/pix/transferencias", "pix-transfer");
+            "/api/pix/transferencias", "pix-transfer",
+            "/api/pix/devolucoes", "pix-refund");
 
     private final GatewayIdempotencyMetrics metrics;
 
