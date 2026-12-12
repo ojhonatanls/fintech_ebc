@@ -178,7 +178,21 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
         payload = json.loads(report.to_json())
         self.assertEqual("12345678", payload["institutionCode"])
         self.assertEqual("200.00", payload["settledVolume"])
+        report_digest = payload.pop("reportDigest")
+        self.assertEqual(
+            hashlib.sha256(
+                json.dumps(
+                    payload,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest(),
+            report_digest,
+        )
         self.assertIn("source_digest", report.to_csv())
+        self.assertIn("report_digest", report.to_csv())
         self.assertEqual(64, len(report.source_digest))
 
 
