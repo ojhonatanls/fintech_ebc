@@ -10,6 +10,7 @@ import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.credit.fatura.FaturaService;
+import br.com.ebc.credit.fatura.InvoiceClosingCalculatorService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -65,6 +66,9 @@ class FaturaCartaoServiceTest {
     @Spy
     private FaturaService calculadora = new FaturaService();
 
+    @Spy
+    private InvoiceClosingCalculatorService calculadoraFechamento = new InvoiceClosingCalculatorService();
+
     @Test
     void fechaFaturaComComprasDoPeriodoEGuardaItens() {
         Cartao cartao = cartao();
@@ -73,6 +77,9 @@ class FaturaCartaoServiceTest {
         when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
         when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
                 31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Optional.empty());
+        when(faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+                31L, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL)))
                 .thenReturn(Optional.empty());
         when(transacaoRepository
                 .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
@@ -94,7 +101,51 @@ class FaturaCartaoServiceTest {
         assertEquals(1, detalhe.itens().size());
         assertEquals(501L, detalhe.itens().get(0).getTransacaoId());
         assertEquals(FaturaCartao.STATUS_ABERTA, detalhe.fatura().getStatus());
+        assertEquals(new BigDecimal("30.00"), detalhe.fatura().getPagamentoMinimo());
+        assertEquals(new BigDecimal("75.30"), detalhe.fatura().getSaldoRotativo());
+        assertEquals(new BigDecimal("7.53"), detalhe.fatura().getJurosRotativo());
+        assertEquals(new BigDecimal("82.83"), detalhe.fatura().getSaldoProximaFatura());
         verify(itemRepository).saveAll(anyList());
+        verify(cartaoRepository).save(cartao);
+    }
+
+    @Test
+    void fechamentoAcumulaSaldoAnteriorComComprasDoCiclo() {
+        Cartao cartao = cartao();
+        cartao.setSaldoDevedor(new BigDecimal("150.00"));
+        FaturaCartao anterior = fatura(UUID.randomUUID(), "100.00", "40.00");
+        anterior.setPeriodoFim(LocalDate.of(2026, 10, 31));
+        Transacao compra = compra(502L, "50.00");
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
+        when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
+                31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Optional.empty());
+        when(faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+                31L, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL)))
+                .thenReturn(Optional.of(anterior));
+        when(transacaoRepository
+                .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
+                        any(), any(), any(), any(), any())).thenReturn(List.of(compra));
+        when(faturaRepository.save(any())).thenAnswer(invocation -> {
+            FaturaCartao fatura = invocation.getArgument(0);
+            fatura.setId(92L);
+            return fatura;
+        });
+
+        FaturaCartaoDetalhe detalhe = service.fecharFatura(
+                "cliente@ebc.com", 31L,
+                new FaturaFechamentoRequest(
+                        LocalDate.of(2026, 11, 1),
+                        LocalDate.of(2026, 11, 30),
+                        LocalDate.of(2026, 12, 10)));
+
+        assertEquals(new BigDecimal("110.00"), detalhe.fatura().getValorTotal());
+        assertEquals(new BigDecimal("30.00"), detalhe.fatura().getPagamentoMinimo());
+        assertEquals(new BigDecimal("110.00"), detalhe.fatura().getSaldoRotativo());
+        assertEquals(new BigDecimal("11.00"), detalhe.fatura().getJurosRotativo());
+        assertEquals(new BigDecimal("121.00"), detalhe.fatura().getSaldoProximaFatura());
+        assertEquals(new BigDecimal("121.00"), cartao.getSaldoDevedor());
     }
 
     @Test
