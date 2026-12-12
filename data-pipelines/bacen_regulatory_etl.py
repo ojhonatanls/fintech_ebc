@@ -50,7 +50,7 @@ class BacenReport:
     source_digest: str
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        payload = {
             "schemaVersion": "1.0",
             "institutionCode": self.institution_code,
             "referenceDate": self.reference_date.isoformat(),
@@ -71,6 +71,16 @@ class BacenReport:
                 for aggregate in self.rails
             ],
         }
+        payload["reportDigest"] = hashlib.sha256(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        return payload
 
     def to_json(self) -> str:
         return json.dumps(self.as_dict(), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -78,6 +88,7 @@ class BacenReport:
     def to_csv(self) -> str:
         output = io.StringIO(newline="")
         writer = csv.writer(output, lineterminator="\n")
+        report_digest = self.as_dict()["reportDigest"]
         writer.writerow((
             "institution_code",
             "reference_date",
@@ -87,6 +98,7 @@ class BacenReport:
             "settled_volume",
             "reversed_volume",
             "source_digest",
+            "report_digest",
         ))
         for rail in self.rails:
             writer.writerow((
@@ -98,6 +110,7 @@ class BacenReport:
                 format(rail.settled_volume, ".2f"),
                 format(rail.reversed_volume, ".2f"),
                 self.source_digest,
+                report_digest,
             ))
         return output.getvalue()
 
