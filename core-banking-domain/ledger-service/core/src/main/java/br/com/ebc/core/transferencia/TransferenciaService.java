@@ -92,7 +92,6 @@ public class TransferenciaService {
         }
 
         BigDecimal valor = validarValor(req == null ? null : req.valor());
-        validarRegrasCompliance(valor);
         Cliente titular = localizarTitular(emailTitular);
         String descricao = req.descricao() == null || req.descricao().isBlank()
                 ? ("PIX".equals(tipoTransacao) ? "PIX" : "TED/PIX")
@@ -115,6 +114,7 @@ public class TransferenciaService {
                             "Transacao idempotente nao encontrada no ledger."));
         }
 
+        validarRegrasCompliance(valor);
         List<Conta> contas = contaRepository.findByNumeroInForUpdate(
                 List.of(contaOrigemNumero, contaDestinoNumero));
         Conta origem = buscarContaUnica(contas, contaOrigemNumero);
