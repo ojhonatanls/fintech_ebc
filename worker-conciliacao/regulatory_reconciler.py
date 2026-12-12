@@ -74,6 +74,33 @@ class BacenReportReconciler:
         source_digest = regulatory_report.get("sourceDigest")
         if not isinstance(source_digest, str) or not _DIGEST_PATTERN.fullmatch(source_digest):
             raise ValueError("regulatory report has an invalid source digest")
+        if "reportDigest" in regulatory_report:
+            report_digest = regulatory_report.get("reportDigest")
+            if not isinstance(report_digest, str) or not _DIGEST_PATTERN.fullmatch(
+                report_digest
+            ):
+                raise ValueError("regulatory report has an invalid report digest")
+            canonical_report = dict(regulatory_report)
+            del canonical_report["reportDigest"]
+            try:
+                report_payload = json.dumps(
+                    canonical_report,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "regulatory report has an invalid report digest"
+                ) from None
+            expected_report_digest = hashlib.sha256(
+                report_payload.encode("utf-8")
+            ).hexdigest()
+            if not hmac.compare_digest(report_digest, expected_report_digest):
+                raise ValueError(
+                    "regulatory report failed report digest validation"
+                )
 
         expected = self._expected_by_rail(regulatory_report)
         observed = self._observed_by_rail(settled_transactions)
