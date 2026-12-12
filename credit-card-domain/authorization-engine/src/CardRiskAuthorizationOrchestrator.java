@@ -11,10 +11,12 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public final class CardRiskAuthorizationOrchestrator {
 
@@ -191,8 +193,33 @@ public final class CardRiskAuthorizationOrchestrator {
             throw new IllegalArgumentException(
                     "O motivo da avaliação de risco deve ser informado.");
         }
+        validateComplianceEvidence(assessment);
         validateDecisionConsistency(assessment);
         return assessment;
+    }
+
+    private void validateComplianceEvidence(
+            RiskAssessmentContract assessment) {
+        Set<String> factors = new HashSet<>(assessment.factors());
+        Set<String> alertTypes = new HashSet<>(assessment.alertTypes());
+        if (factors.size() != assessment.factors().size()
+                || alertTypes.size() != assessment.alertTypes().size()) {
+            throw new IllegalArgumentException(
+                    "A avaliação contém evidências de risco duplicadas.");
+        }
+        for (String alertType : alertTypes) {
+            if (!factors.contains("AML_" + alertType)) {
+                throw new IllegalArgumentException(
+                        "A avaliação não contém o fator AML correspondente ao alerta.");
+            }
+        }
+        for (String factor : factors) {
+            if (factor.startsWith("AML_")
+                    && !alertTypes.contains(factor.substring("AML_".length()))) {
+                throw new IllegalArgumentException(
+                        "A avaliação contém fator AML sem alerta correspondente.");
+            }
+        }
     }
 
     private void validateDecisionConsistency(
