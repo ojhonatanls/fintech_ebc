@@ -100,7 +100,7 @@ class CardAuthorizationAnalyticsPublisherTest {
                         RiskDecision.REVIEW,
                         350,
                         "FRAUD_REVIEW",
-                        List.of("DEVICE_CHANGE"),
+                        List.of("AML_VELOCITY", "DEVICE_CHANGE"),
                         List.of("VELOCITY"),
                         true),
                 publisher(events::add, () -> "evt-card-review"));
