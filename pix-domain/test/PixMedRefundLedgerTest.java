@@ -46,6 +46,50 @@ class PixMedRefundLedgerTest {
     }
 
     @Test
+    void acceptsCompletedRefundEventProducedByTheLedgerFlow() {
+        PixMedRefundLedger ledger = new PixMedRefundLedger();
+        ledger.registerOriginal("E2E-001", money("100.00"));
+        PixMedRefundProcessor processor = new PixMedRefundProcessor();
+        PixMedRefundNotificationOrchestrator orchestrator =
+                new PixMedRefundNotificationOrchestrator(processor, CLOCK);
+        PixMedRefundProcessor.RefundCommand command =
+                new PixMedRefundProcessor.RefundCommand(
+                        "E2E-001",
+                        "MED-LEDGER-001",
+                        money("25.00"),
+                        PixMedRefundProcessor.RefundReason.FRAUD,
+                        CLOCK.instant());
+
+        PixMedRefundNotificationOrchestrator.RefundNotificationEvent event =
+                orchestrator.createCompletedEvent(
+                        command,
+                        "EBC-PIX-DEV-301",
+                        "customer-7");
+        PixMedRefundNotificationOrchestrator.RefundCaseResult result =
+                new PixMedRefundNotificationOrchestrator.RefundCaseResult(
+                        command.refundId(),
+                        command.originalEndToEndId(),
+                        command.amount(),
+                        command.reason(),
+                        PixMedRefundProcessor.RefundStatus.COMPLETED,
+                        "EBC-PIX-DEV-301",
+                        "customer-7",
+                        event,
+                        List.of(new PixMedRefundNotificationOrchestrator.RefundTransition(
+                                PixMedRefundNotificationOrchestrator.RefundStage.VALIDATED,
+                                PixMedRefundNotificationOrchestrator.RefundStage.COMPLETED,
+                                "DEVOLUCAO_LEDGER_CONCLUIDA",
+                                CLOCK.instant())),
+                        true);
+        PixMedRefundLedger.RefundPosition position = ledger.apply(result);
+
+        assertEquals(PixMedRefundProcessor.RefundStatus.COMPLETED, position.status());
+        assertEquals(money("25.00"), ledger.findOriginal("E2E-001").committedAmount());
+        assertEquals(money("75.00"), ledger.findOriginal("E2E-001").remainingAmount());
+        assertTrue(ledger.verifyAudit());
+    }
+
+    @Test
     void registeringSameOriginalIsIdempotentButAmountConflictIsRejected() {
         PixMedRefundLedger ledger = new PixMedRefundLedger();
         PixMedRefundLedger.OriginalTransaction first =
