@@ -5,6 +5,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @RestController
 @RequestMapping("/limites")
@@ -36,5 +37,12 @@ public class LimiteController {
             @AuthenticationPrincipal String emailTitular,
             @RequestBody LimitePixRequest request) {
         return limitePixConfiguracaoService.solicitar(emailTitular, contaId, request);
+    }
+
+    @GetMapping("/{contaId}/pix/historico")
+    public List<LimitePixAlteracaoResponse> historicoLimitesPix(
+            @PathVariable Long contaId,
+            @AuthenticationPrincipal String emailTitular) {
+        return limitePixConfiguracaoService.historico(emailTitular, contaId);
     }
 }
