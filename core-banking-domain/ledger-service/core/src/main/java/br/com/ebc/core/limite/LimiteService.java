@@ -53,6 +53,46 @@ public class LimiteService {
 
     @Transactional
     public void consumirPix(Long contaId, BigDecimal valor) {
+        PixLimitEvaluation avaliacao = avaliarPixInterno(
+                contaId, valor, OffsetDateTime.now(clock));
+        if (!avaliacao.decisao().approved()) {
+            if (avaliacao.decisao().reason()
+                    == PixLimitCalculatorService.LimitReason.DAILY_LIMIT_EXCEEDED) {
+                throw new BusinessException("Limite diario PIX excedido.");
+            }
+            throw new BusinessException("Limite noturno PIX excedido.");
+        }
+
+        avaliacao.limiteDiario().setTotal(
+                avaliacao.totalDiario().add(avaliacao.valorMonetario()));
+        repo.save(avaliacao.limiteDiario());
+        if (avaliacao.periodoNoturno()) {
+            avaliacao.limiteNoturno().setTotal(
+                    avaliacao.totalNoturno().add(avaliacao.valorMonetario()));
+            limiteNoturnoRepository.save(avaliacao.limiteNoturno());
+        }
+    }
+
+    @Transactional
+    public LimitePixAvaliacaoResponse avaliarPix(
+            Long contaId,
+            String emailTitular,
+            BigDecimal valor) {
+        limitePixConfiguracaoService.validarTitular(emailTitular, contaId);
+        PixLimitEvaluation avaliacao = avaliarPixInterno(
+                contaId, valor, OffsetDateTime.now(clock));
+        return new LimitePixAvaliacaoResponse(
+                avaliacao.decisao().approved(),
+                avaliacao.decisao().reason(),
+                avaliacao.decisao().remainingDaily(),
+                avaliacao.decisao().remainingNight(),
+                avaliacao.periodoNoturno());
+    }
+
+    private PixLimitEvaluation avaliarPixInterno(
+            Long contaId,
+            BigDecimal valor,
+            OffsetDateTime instante) {
         if (contaId == null || contaId <= 0) {
             throw new BusinessException("Conta PIX invalida para consumo de limite.");
         }
@@ -61,7 +101,6 @@ public class LimiteService {
             throw new BusinessException("Valor PIX invalido para consumo de limite.");
         }
 
-        OffsetDateTime instante = OffsetDateTime.now(clock);
         LocalDate dataLocal = instante.atZoneSameInstant(FUSO_PIX).toLocalDate();
         LimiteDiario limiteDiario = repo.findByContaIdAndData(contaId, dataLocal);
         if (limiteDiario == null) {
@@ -96,21 +135,14 @@ public class LimiteService {
                 totalDiario,
                 totalNoturno,
                 instante);
-        if (!decisao.approved()) {
-            if (decisao.reason()
-                    == PixLimitCalculatorService.LimitReason.DAILY_LIMIT_EXCEEDED) {
-                throw new BusinessException("Limite diario PIX excedido.");
-            }
-            throw new BusinessException("Limite noturno PIX excedido.");
-        }
-
-        BigDecimal valorMonetario = valor.setScale(2, RoundingMode.UNNECESSARY);
-        limiteDiario.setTotal(totalDiario.add(valorMonetario));
-        repo.save(limiteDiario);
-        if (periodoNoturno) {
-            limiteNoturno.setTotal(totalNoturno.add(valorMonetario));
-            limiteNoturnoRepository.save(limiteNoturno);
-        }
+        return new PixLimitEvaluation(
+                decisao,
+                periodoNoturno,
+                limiteDiario,
+                totalDiario,
+                limiteNoturno,
+                totalNoturno,
+                valor.setScale(2, RoundingMode.UNNECESSARY));
     }
 
     public BigDecimal restante(Long contaId) {
@@ -151,5 +183,15 @@ public class LimiteService {
         limite.setDataJanela(dataJanela);
         limite.setTotal(BigDecimal.ZERO.setScale(2));
         return limite;
+    }
+
+    private record PixLimitEvaluation(
+            PixLimitCalculatorService.LimitDecision decisao,
+            boolean periodoNoturno,
+            LimiteDiario limiteDiario,
+            BigDecimal totalDiario,
+            LimiteNoturnoPix limiteNoturno,
+            BigDecimal totalNoturno,
+            BigDecimal valorMonetario) {
     }
 }
