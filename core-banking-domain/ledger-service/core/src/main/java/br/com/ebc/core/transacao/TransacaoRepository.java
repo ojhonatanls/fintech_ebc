@@ -28,6 +28,16 @@ public interface TransacaoRepository extends JpaRepository<Transacao, Long> {
             @Param("contaId") Long contaId,
             @Param("inicio") LocalDateTime inicio,
             @Param("fim") LocalDateTime fim);
+
+    @Query("select t from Transacao t "
+            + "where t.tipo in :tipos and t.status = :status "
+            + "and t.criadoEm >= :inicio and t.criadoEm < :fim "
+            + "order by t.id")
+    List<Transacao> buscarParaConciliacaoDiaria(
+            @Param("tipos") List<String> tipos,
+            @Param("status") String status,
+            @Param("inicio") LocalDateTime inicio,
+            @Param("fim") LocalDateTime fim);
     
     Transacao findByNossoNumero(String nossoNumero);
 
