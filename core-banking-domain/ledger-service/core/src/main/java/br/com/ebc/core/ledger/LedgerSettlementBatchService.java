@@ -29,6 +29,7 @@ public class LedgerSettlementBatchService {
     private final TransacaoRepository transacaoRepository;
     private final LancamentoContabilRepository lancamentoRepository;
     private final LedgerSettlementBatchRepository batchRepository;
+    private final LedgerSettlementBatchItemRepository itemRepository;
     private final LedgerSettlementEventPublisher eventPublisher;
     private Clock clock = Clock.system(FUSO_LEDGER);
 
@@ -36,10 +37,12 @@ public class LedgerSettlementBatchService {
             TransacaoRepository transacaoRepository,
             LancamentoContabilRepository lancamentoRepository,
             LedgerSettlementBatchRepository batchRepository,
+            LedgerSettlementBatchItemRepository itemRepository,
             LedgerSettlementEventPublisher eventPublisher) {
         this.transacaoRepository = transacaoRepository;
         this.lancamentoRepository = lancamentoRepository;
         this.batchRepository = batchRepository;
+        this.itemRepository = itemRepository;
         this.eventPublisher = eventPublisher;
     }
 
@@ -95,7 +98,24 @@ public class LedgerSettlementBatchService {
         registro.setOutboxEventId(evento.getId());
         registro.setStatus(LedgerSettlementBatch.ENFILEIRADO);
         registro.setCreatedAt(LocalDateTime.now(clock));
-        return Optional.of(batchRepository.save(registro));
+        LedgerSettlementBatch salvo = batchRepository.save(registro);
+        if (salvo.getId() == null) {
+            throw new IllegalStateException(
+                    "O lote persistido precisa possuir identificador interno.");
+        }
+        List<LedgerSettlementBatchItem> itens = new ArrayList<>(transacoes.size());
+        for (LedgerSettlementEventPublisher.SettlementEntry lancamento : lancamentos) {
+            LedgerSettlementBatchItem item = new LedgerSettlementBatchItem();
+            item.setBatchId(salvo.getId());
+            item.setTransacaoId(Long.valueOf(lancamento.transactionId()));
+            item.setRail(lancamento.rail());
+            item.setAmount(lancamento.amount());
+            item.setSettledAt(lancamento.settledAt());
+            item.setStatus(LedgerSettlementBatchItem.INCLUSO);
+            itens.add(item);
+        }
+        itemRepository.saveAll(itens);
+        return Optional.of(salvo);
     }
 
     void setClock(Clock clock) {
