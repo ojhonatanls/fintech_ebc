@@ -41,6 +41,9 @@ class OutboxEventServiceTest {
     @Mock
     private OutboxEventAttemptRepository attemptRepository;
 
+    @Mock
+    private LedgerSettlementBatchRepository settlementBatchRepository;
+
     @InjectMocks
     private OutboxEventService service;
 
@@ -160,11 +163,15 @@ class OutboxEventServiceTest {
     @Test
     void marcaPublicadoApenasComLeaseAtualAindaValido() {
         OutboxEvent evento = evento(OutboxEvent.PROCESSANDO, 1);
+        evento.setEventType(LedgerSettlementEventPublisher.BATCH_EVENT_TYPE);
         UUID token = UUID.randomUUID();
         evento.setLeaseToken(token);
         evento.setLeaseUntil(LocalDateTime.now().plusSeconds(20));
         when(outboxRepository.buscarPorIdComBloqueio(evento.getId()))
                 .thenReturn(Optional.of(evento));
+        when(settlementBatchRepository.updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.PUBLICADO))
+                .thenReturn(1);
 
         service.marcarPublicado(evento.getId(), token);
 
@@ -174,6 +181,23 @@ class OutboxEventServiceTest {
         assertNull(evento.getLeaseUntil());
         verify(outboxRepository).save(evento);
         verify(attemptRepository).save(any(OutboxEventAttempt.class));
+        verify(settlementBatchRepository).updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.PUBLICADO);
+    }
+
+    @Test
+    void publicacaoDeEventoNaoRelacionadoNaoAlteraLoteDeLiquidacao() {
+        OutboxEvent evento = evento(OutboxEvent.PROCESSANDO, 1);
+        evento.setEventType("PIX_TRANSFERIDO");
+        UUID token = lease(evento);
+        when(outboxRepository.buscarPorIdComBloqueio(evento.getId()))
+                .thenReturn(Optional.of(evento));
+
+        service.marcarPublicado(evento.getId(), token);
+
+        assertEquals(OutboxEvent.PUBLICADO, evento.getStatus());
+        verify(settlementBatchRepository, never())
+                .updateStatusByOutboxEventId(any(), anyString());
     }
 
     @Test
@@ -248,9 +272,13 @@ class OutboxEventServiceTest {
     @Test
     void enviaTentativaLimiteParaDeadLetter() {
         OutboxEvent evento = evento(OutboxEvent.PROCESSANDO, 12);
+        evento.setEventType(LedgerSettlementEventPublisher.BATCH_EVENT_TYPE);
         UUID token = lease(evento);
         when(outboxRepository.buscarPorIdComBloqueio(evento.getId()))
                 .thenReturn(Optional.of(evento));
+        when(settlementBatchRepository.updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.FALHA_FINAL))
+                .thenReturn(1);
 
         service.reagendar(evento.getId(), token, "BrokerUnavailable");
 
@@ -263,16 +291,22 @@ class OutboxEventServiceTest {
         verify(attemptRepository).save(audit.capture());
         assertEquals(OutboxEventAttempt.DEAD_LETTERED, audit.getValue().getOutcome());
         assertEquals("BrokerUnavailable", audit.getValue().getDetail());
+        verify(settlementBatchRepository).updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.FALHA_FINAL);
     }
 
     @Test
     void reprocessamentoRastreiaOperadorEIniciaNovaGeracao() {
         OutboxEvent evento = evento(OutboxEvent.DEAD_LETTER, 12);
+        evento.setEventType(LedgerSettlementEventPublisher.BATCH_EVENT_TYPE);
         evento.setDeadLetteredAt(LocalDateTime.now().minusMinutes(1));
         evento.setLastError("BrokerUnavailable");
         evento.setReplayCount(1);
         when(outboxRepository.buscarPorIdComBloqueio(evento.getId()))
                 .thenReturn(Optional.of(evento));
+        when(settlementBatchRepository.updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.ENFILEIRADO))
+                .thenReturn(1);
 
         OutboxEvent replayed = service.reprocessar(
                 evento.getId(), "ops-user-42", "Broker saudável novamente");
@@ -288,6 +322,8 @@ class OutboxEventServiceTest {
         assertEquals(OutboxEventAttempt.REPLAYED, audit.getValue().getOutcome());
         assertEquals("ops-user-42", audit.getValue().getActorId());
         assertEquals("Broker saudável novamente", audit.getValue().getDetail());
+        verify(settlementBatchRepository).updateStatusByOutboxEventId(
+                evento.getId(), LedgerSettlementBatch.ENFILEIRADO);
     }
 
     @Test
