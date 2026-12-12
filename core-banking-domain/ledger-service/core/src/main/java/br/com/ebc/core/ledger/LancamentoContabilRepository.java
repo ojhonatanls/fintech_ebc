@@ -8,5 +8,8 @@ public interface LancamentoContabilRepository extends JpaRepository<LancamentoCo
 
     List<LancamentoContabil> findByTransacaoIdOrderById(Long transacaoId);
 
+    List<LancamentoContabil> findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+            List<Long> transacaoIds);
+
     boolean existsByTransacaoId(Long transacaoId);
 }
