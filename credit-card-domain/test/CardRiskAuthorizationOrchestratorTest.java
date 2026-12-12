@@ -127,8 +127,9 @@ class CardRiskAuthorizationOrchestratorTest {
 
     @Test
     void validaVinculoDaTransacaoESemanticaDoContrato() {
+        AtomicInteger networkCalls = new AtomicInteger();
         CardRiskAuthorizationOrchestrator service = service(
-                new AtomicInteger(),
+                networkCalls,
                 true,
                 "AUTH-CARD-1004",
                 "00");
@@ -136,6 +137,24 @@ class CardRiskAuthorizationOrchestratorTest {
                 assessmentPayload("CARD-OTHER", "APPROVE", 0, "CLEAR", false));
         RiskAssessmentContract inconsistent = RiskAssessmentContract.fromMap(
                 assessmentPayload("CARD-1004", "APPROVE", 300, "CLEAR", false));
+        RiskAssessmentContract contradictoryCompliance = RiskAssessmentContract.fromMap(
+                assessmentPayload(
+                        "CARD-1004",
+                        "APPROVE",
+                        0,
+                        "CLEAR",
+                        false,
+                        List.of("AML_RESTRICTED_PARTY_MATCH"),
+                        List.of()));
+        RiskAssessmentContract missingComplianceFactor = RiskAssessmentContract.fromMap(
+                assessmentPayload(
+                        "CARD-1004",
+                        "REVIEW",
+                        350,
+                        "AML_ALERT",
+                        true,
+                        List.of(),
+                        List.of("SUSPICIOUS_STRUCTURING")));
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -145,6 +164,16 @@ class CardRiskAuthorizationOrchestratorTest {
                 () -> service.authorize(request("CARD-1004"), inconsistent));
         assertThrows(
                 IllegalArgumentException.class,
+                () -> service.authorize(
+                        request("CARD-1004"),
+                        contradictoryCompliance));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.authorize(
+                        request("CARD-1004"),
+                        missingComplianceFactor));
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> RiskAssessmentContract.fromMap(
                         assessmentPayload(
                                 "CARD-1004",
@@ -152,6 +181,7 @@ class CardRiskAuthorizationOrchestratorTest {
                                 1.5,
                                 "CLEAR",
                                 false)));
+        assertEquals(0, networkCalls.get());
     }
 
     @Test
