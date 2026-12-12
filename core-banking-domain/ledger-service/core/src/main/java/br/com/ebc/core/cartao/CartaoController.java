@@ -77,4 +77,21 @@ public class CartaoController {
             @RequestBody CartaoCancelarRetencaoRequest request) {
         return ResponseEntity.ok(preAutorizacaoService.cancelar(retencaoId, request));
     }
+
+    @Autowired
+    private CartaoContestacaoService contestacaoService;
+
+    @PostMapping("/{cartaoId}/contestacoes")
+    public ResponseEntity<CartaoContestacaoResponse> abrirContestacao(
+            @PathVariable Long cartaoId,
+            @RequestBody CartaoContestacaoRequest request) {
+        return ResponseEntity.ok(contestacaoService.abrir(cartaoId, request));
+    }
+
+    @PostMapping("/contestacoes/{contestacaoId}/decisoes")
+    public ResponseEntity<CartaoContestacaoResponse> decidirContestacao(
+            @PathVariable java.util.UUID contestacaoId,
+            @RequestBody CartaoContestacaoDecisaoRequest request) {
+        return ResponseEntity.ok(contestacaoService.decidir(contestacaoId, request));
+    }
 }
