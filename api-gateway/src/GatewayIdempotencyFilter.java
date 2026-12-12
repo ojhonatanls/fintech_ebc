@@ -26,6 +26,7 @@ public final class GatewayIdempotencyFilter implements GlobalFilter, Ordered {
 
     public static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     public static final String LEDGER_ROUTE = "ledger-service";
+    public static final String PIX_ROUTE = "pix-service";
     private static final String OVERFLOW_ROUTE = "_overflow";
     private static final int FILTER_ORDER = -80;
     private static final int DEFAULT_MAXIMUM_ROUTE_ENTRIES = 128;
@@ -35,6 +36,8 @@ public final class GatewayIdempotencyFilter implements GlobalFilter, Ordered {
     private static final Map<String, String> PROTECTED_PATHS = Map.of(
             "/api/ledger/transferencias", "ledger-transfer",
             "/api/ledger/pix/transferencias", "ledger-pix-transfer");
+    private static final Map<String, String> PIX_PROTECTED_PATHS = Map.of(
+            "/api/pix/transferencias", "pix-transfer");
 
     private final GatewayIdempotencyMetrics metrics;
 
@@ -95,12 +98,16 @@ public final class GatewayIdempotencyFilter implements GlobalFilter, Ordered {
             String routeId,
             HttpMethod method,
             String rawPath) {
-        if (!LEDGER_ROUTE.equals(routeId)
-                || method != HttpMethod.POST
-                || rawPath == null) {
+        if (method != HttpMethod.POST || rawPath == null) {
             return null;
         }
-        return PROTECTED_PATHS.get(rawPath);
+        if (LEDGER_ROUTE.equals(routeId)) {
+            return PROTECTED_PATHS.get(rawPath);
+        }
+        if (PIX_ROUTE.equals(routeId)) {
+            return PIX_PROTECTED_PATHS.get(rawPath);
+        }
+        return null;
     }
 
     private KeyValidation validate(java.util.List<String> values) {
