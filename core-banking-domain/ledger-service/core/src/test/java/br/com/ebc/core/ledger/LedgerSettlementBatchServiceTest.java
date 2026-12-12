@@ -1,0 +1,205 @@
+package br.com.ebc.core.ledger;
+
+import br.com.ebc.core.transacao.Transacao;
+import br.com.ebc.core.transacao.TransacaoRepository;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class LedgerSettlementBatchServiceTest {
+
+    private static final LocalDate DATA_REFERENCIA = LocalDate.of(2026, 12, 11);
+
+    @Mock
+    private TransacaoRepository transacaoRepository;
+
+    @Mock
+    private LedgerSettlementBatchRepository batchRepository;
+
+    @Mock
+    private LedgerSettlementEventPublisher eventPublisher;
+
+    @InjectMocks
+    private LedgerSettlementBatchService service;
+
+    @Test
+    void persisteResumoDoDiaEPublicaEventoConsumivelPeloWorker() {
+        List<Transacao> transacoes = List.of(
+                transacao(41L, "PIX", "12.50", 10, 15),
+                transacao(42L, "TRANSFERENCIA", "7.25", 11, 20));
+        OutboxEvent evento = new OutboxEvent();
+        evento.setId(UUID.randomUUID());
+        LedgerSettlementEventPublisher.SettlementBatch lote = lote();
+        AtomicReference<List<LedgerSettlementEventPublisher.SettlementEntry>> capturedEntries =
+                new AtomicReference<>();
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                List.of("PIX", "TRANSFERENCIA"),
+                "CONCLUIDA",
+                DATA_REFERENCIA.atStartOfDay(),
+                DATA_REFERENCIA.plusDays(1).atStartOfDay()))
+                .thenReturn(transacoes);
+        when(eventPublisher.prepareBatch(
+                eq("EBC-SETTLE-20261211"), eq(DATA_REFERENCIA), anyCollection()))
+                .thenAnswer(invocation -> {
+                    Collection<LedgerSettlementEventPublisher.SettlementEntry> entries =
+                            invocation.getArgument(2);
+                    capturedEntries.set(List.copyOf(entries));
+                    return lote;
+                });
+        when(eventPublisher.publishBatch(lote)).thenReturn(evento);
+        when(batchRepository.save(any(LedgerSettlementBatch.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        service.setClock(java.time.Clock.fixed(
+                java.time.Instant.parse("2026-12-12T05:10:00Z"),
+                java.time.ZoneId.of("America/Sao_Paulo")));
+
+        Optional<LedgerSettlementBatch> resultado = service.processarData(DATA_REFERENCIA);
+
+        assertTrue(resultado.isPresent());
+        assertEquals("EBC-SETTLE-20261211", resultado.get().getBatchId());
+        assertEquals(2, resultado.get().getTransactionCount());
+        assertEquals(new BigDecimal("19.75"), resultado.get().getSettledVolume());
+        assertEquals(evento.getId(), resultado.get().getOutboxEventId());
+        assertEquals(LedgerSettlementBatch.ENFILEIRADO, resultado.get().getStatus());
+
+        verify(eventPublisher).prepareBatch(
+                eq("EBC-SETTLE-20261211"), eq(DATA_REFERENCIA), anyCollection());
+        assertEquals(2, capturedEntries.get().size());
+        assertEquals("PIX", capturedEntries.get().stream()
+                .filter(entry -> "41".equals(entry.transactionId()))
+                .findFirst().orElseThrow().rail());
+        assertEquals("TED", capturedEntries.get().stream()
+                .filter(entry -> "42".equals(entry.transactionId()))
+                .findFirst().orElseThrow().rail());
+        verify(eventPublisher).publishBatch(lote);
+        verify(batchRepository).save(any(LedgerSettlementBatch.class));
+    }
+
+    @Test
+    void dataJaPublicadaRetornaRegistroSemReemitirEvento() {
+        LedgerSettlementBatch existente = new LedgerSettlementBatch();
+        existente.setBatchId("EBC-SETTLE-20261211");
+        existente.setReferenceDate(DATA_REFERENCIA);
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.of(existente));
+
+        Optional<LedgerSettlementBatch> resultado = service.processarData(DATA_REFERENCIA);
+
+        assertTrue(resultado.isPresent());
+        assertEquals(existente, resultado.get());
+        verify(transacaoRepository, never()).buscarParaConciliacaoDiaria(
+                any(), any(), any(), any());
+        verify(eventPublisher, never()).publishBatch(any(
+                LedgerSettlementEventPublisher.SettlementBatch.class));
+    }
+
+    @Test
+    void dataSemOperacoesConcluidasNaoCriaLoteVazio() {
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any())).thenReturn(List.of());
+
+        Optional<LedgerSettlementBatch> resultado = service.processarData(DATA_REFERENCIA);
+
+        assertFalse(resultado.isPresent());
+        verify(eventPublisher, never()).prepareBatch(any(), any(), anyCollection());
+        verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
+    }
+
+    @Test
+    void falhaAoEnfileirarNaoDeixaResumoParcialPersistido() {
+        OutboxEvent evento = new OutboxEvent();
+        evento.setId(UUID.randomUUID());
+        LedgerSettlementEventPublisher.SettlementBatch lote = lote();
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any()))
+                .thenReturn(List.of(transacao(41L, "PIX", "12.50", 10, 15)));
+        when(eventPublisher.prepareBatch(any(), any(), anyCollection())).thenReturn(lote);
+        when(eventPublisher.publishBatch(lote))
+                .thenThrow(new IllegalStateException("outbox indisponivel"));
+
+        assertThrows(IllegalStateException.class, () -> service.processarData(DATA_REFERENCIA));
+
+        verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
+    }
+
+    @Test
+    void agendaSempreOFechamentoDaDataLocalAnterior() {
+        service.setClock(java.time.Clock.fixed(
+                java.time.Instant.parse("2026-12-12T05:10:00Z"),
+                java.time.ZoneId.of("America/Sao_Paulo")));
+        when(batchRepository.findByReferenceDate(LocalDate.of(2026, 12, 11)))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any())).thenReturn(List.of());
+
+        service.publicarLoteDoDiaAnterior();
+
+        verify(transacaoRepository).buscarParaConciliacaoDiaria(
+                eq(List.of("PIX", "TRANSFERENCIA")),
+                eq("CONCLUIDA"),
+                eq(LocalDate.of(2026, 12, 11).atStartOfDay()),
+                eq(LocalDate.of(2026, 12, 12).atStartOfDay()));
+    }
+
+    private LedgerSettlementEventPublisher.SettlementBatch lote() {
+        return new LedgerSettlementEventPublisher.SettlementBatch(
+                "EBC-SETTLE-20261211",
+                DATA_REFERENCIA,
+                List.of(
+                        new LedgerSettlementEventPublisher.SettlementEntry(
+                                "41", "PIX", new BigDecimal("12.50"),
+                                DATA_REFERENCIA.atTime(10, 15)),
+                        new LedgerSettlementEventPublisher.SettlementEntry(
+                                "42", "TED", new BigDecimal("7.25"),
+                                DATA_REFERENCIA.atTime(11, 20))),
+                List.of(),
+                2,
+                new BigDecimal("19.75"),
+                "a".repeat(64),
+                41L);
+    }
+
+    private Transacao transacao(
+            Long id,
+            String tipo,
+            String valor,
+            int hora,
+            int minuto) {
+        Transacao transacao = new Transacao();
+        transacao.setId(id);
+        transacao.setTipo(tipo);
+        transacao.setStatus("CONCLUIDA");
+        transacao.setValor(new BigDecimal(valor));
+        transacao.setCriadoEm(DATA_REFERENCIA.atTime(hora, minuto));
+        return transacao;
+    }
+}
