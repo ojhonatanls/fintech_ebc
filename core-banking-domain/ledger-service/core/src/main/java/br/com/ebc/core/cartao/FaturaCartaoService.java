@@ -10,6 +10,7 @@ import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.credit.fatura.FaturaService;
+import br.com.ebc.credit.fatura.InvoiceClosingCalculatorService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,6 +38,7 @@ public class FaturaCartaoService {
     private final FaturaService calculadoraFatura;
     private final LancamentoContabilService lancamentoContabilService;
     private final OutboxEventService outboxEventService;
+    private final InvoiceClosingCalculatorService calculadoraFechamento;
 
     public FaturaCartaoService(
             FaturaCartaoRepository faturaRepository,
@@ -47,7 +49,8 @@ public class FaturaCartaoService {
             TransacaoRepository transacaoRepository,
             FaturaService calculadoraFatura,
             LancamentoContabilService lancamentoContabilService,
-            OutboxEventService outboxEventService) {
+            OutboxEventService outboxEventService,
+            InvoiceClosingCalculatorService calculadoraFechamento) {
         this.faturaRepository = faturaRepository;
         this.itemRepository = itemRepository;
         this.cartaoRepository = cartaoRepository;
@@ -57,6 +60,7 @@ public class FaturaCartaoService {
         this.calculadoraFatura = calculadoraFatura;
         this.lancamentoContabilService = lancamentoContabilService;
         this.outboxEventService = outboxEventService;
+        this.calculadoraFechamento = calculadoraFechamento;
     }
 
     @Transactional
@@ -180,10 +184,19 @@ public class FaturaCartaoService {
         List<Transacao> compras = transacaoRepository
                 .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
                         cartao.getId(), TIPO_COMPRA_CREDITO, STATUS_TRANSACAO_CONCLUIDA, inicio, fimExclusivo);
-        BigDecimal total = compras.stream()
+        BigDecimal comprasPeriodo = compras.stream()
                 .map(Transacao::getValor)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal saldoAnterior = saldoAnterior(cartao.getId());
+        InvoiceClosingCalculatorService.InvoiceClosing fechamento =
+                calculadoraFechamento.calculate(
+                        new InvoiceClosingCalculatorService.InvoiceInput(
+                                comprasPeriodo,
+                                saldoAnterior,
+                                BigDecimal.ZERO,
+                                new BigDecimal("0.10")));
+        BigDecimal total = fechamento.totalDue();
 
         FaturaCartao fatura = new FaturaCartao();
         fatura.setFaturaId(UUID.randomUUID());
@@ -194,11 +207,18 @@ public class FaturaCartaoService {
         fatura.setValorTotal(total);
         fatura.setValorPago(BigDecimal.ZERO.setScale(2));
         fatura.setStatus(total.signum() == 0 ? FaturaCartao.STATUS_PAGA : FaturaCartao.STATUS_ABERTA);
+        fatura.setPagamentoMinimo(fechamento.minimumDue());
+        fatura.setSaldoRotativo(fechamento.revolvingBalance());
+        fatura.setJurosRotativo(fechamento.revolvingInterest());
+        fatura.setSaldoProximaFatura(fechamento.nextInvoiceBalance());
         fatura.setFechadaEm(LocalDateTime.now());
         if (total.signum() == 0) {
             fatura.setPagaEm(fatura.getFechadaEm());
         }
         FaturaCartao salva = faturaRepository.save(fatura);
+
+        cartao.setSaldoDevedor(fechamento.nextInvoiceBalance());
+        cartaoRepository.save(cartao);
 
         List<FaturaCartaoItem> itens = new ArrayList<>();
         for (Transacao compra : compras) {
@@ -214,6 +234,14 @@ public class FaturaCartaoService {
             itemRepository.saveAll(itens);
         }
         return new FaturaCartaoDetalhe(salva, itens);
+    }
+
+    private BigDecimal saldoAnterior(Long cartaoId) {
+        return faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+                        cartaoId, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL))
+                .map(fatura -> calculadoraFatura.calculateRemainingBalance(
+                        fatura.getValorTotal(), fatura.getValorPago()))
+                .orElse(BigDecimal.ZERO.setScale(2));
     }
 
     private FaturaCartaoDetalhe detalhar(FaturaCartao fatura) {
