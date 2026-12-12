@@ -217,7 +217,10 @@ class TransferenciaServiceTest {
     }
 
     @Test
-    void repeticaoComMesmaChaveDevolveTransacaoSemDebitarNovamente() {
+    void repeticaoDuranteManutencaoDevolveTransacaoSemDebitarNovamente() {
+        transferenciaService.setClock(Clock.fixed(
+                Instant.parse("2026-06-02T02:55:00Z"),
+                ZoneId.of("America/Sao_Paulo")));
         Cliente titular = cliente(7L);
         Transacao existente = new Transacao();
         existente.setId(301L);
@@ -237,6 +240,37 @@ class TransferenciaServiceTest {
                 lancamentoContabilService,
                 outboxEventService,
                 ledgerSettlementEventPublisher);
+    }
+
+    @Test
+    void novaTransferenciaDuranteManutencaoContinuaBloqueada() {
+        transferenciaService.setClock(Clock.fixed(
+                Instant.parse("2026-06-02T02:55:00Z"),
+                ZoneId.of("America/Sao_Paulo")));
+        Cliente titular = cliente(7L);
+        when(clienteRepository.findByEmailIgnoreCase("titular@ebc.com"))
+                .thenReturn(List.of(titular));
+        when(idempotenciaService.reservarOuConsultar(
+                CHAVE_IDEMPOTENCIA, 7L, "1001", "2002", "10.10", "TED", "TRANSFERENCIA"))
+                .thenReturn(Optional.empty());
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> transferenciaService.transferir(
+                        new TransferenciaRequest(
+                                "1001", "2002", new BigDecimal("10.10"), "TED"),
+                        "titular@ebc.com", CHAVE_IDEMPOTENCIA));
+        assertEquals(
+                "Manutenção noturna: transferências indisponíveis das 23:50 às 00:10.",
+                exception.getMessage());
+
+        verifyNoInteractions(
+                contaRepository,
+                transacaoRepository,
+                lancamentoContabilService,
+                outboxEventService,
+                ledgerSettlementEventPublisher,
+                limiteService);
     }
 
     @Test
