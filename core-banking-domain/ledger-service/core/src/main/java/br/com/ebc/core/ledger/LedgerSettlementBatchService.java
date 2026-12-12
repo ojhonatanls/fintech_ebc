@@ -1,0 +1,109 @@
+package br.com.ebc.core.ledger;
+
+import br.com.ebc.core.transacao.Transacao;
+import br.com.ebc.core.transacao.TransacaoRepository;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+@Service
+public class LedgerSettlementBatchService {
+
+    private static final ZoneId FUSO_LEDGER = ZoneId.of("America/Sao_Paulo");
+    private static final List<String> TIPOS_CONCILIAVEIS = List.of("PIX", "TRANSFERENCIA");
+    private static final DateTimeFormatter SUFIXO_LOTE = DateTimeFormatter.BASIC_ISO_DATE;
+
+    private final TransacaoRepository transacaoRepository;
+    private final LedgerSettlementBatchRepository batchRepository;
+    private final LedgerSettlementEventPublisher eventPublisher;
+    private Clock clock = Clock.system(FUSO_LEDGER);
+
+    public LedgerSettlementBatchService(
+            TransacaoRepository transacaoRepository,
+            LedgerSettlementBatchRepository batchRepository,
+            LedgerSettlementEventPublisher eventPublisher) {
+        this.transacaoRepository = transacaoRepository;
+        this.batchRepository = batchRepository;
+        this.eventPublisher = eventPublisher;
+    }
+
+    @Scheduled(cron = "0 10 0 * * *", zone = "America/Sao_Paulo")
+    @Transactional
+    public void publicarLoteDoDiaAnterior() {
+        processarData(LocalDate.now(clock).minusDays(1));
+    }
+
+    @Transactional
+    public Optional<LedgerSettlementBatch> processarData(LocalDate dataReferencia) {
+        Objects.requireNonNull(dataReferencia, "A data de referência é obrigatória.");
+        Optional<LedgerSettlementBatch> existente =
+                batchRepository.findByReferenceDate(dataReferencia);
+        if (existente.isPresent()) {
+            return existente;
+        }
+
+        LocalDateTime inicio = dataReferencia.atStartOfDay();
+        LocalDateTime fim = inicio.plusDays(1);
+        List<Transacao> transacoes = transacaoRepository.buscarParaConciliacaoDiaria(
+                TIPOS_CONCILIAVEIS,
+                "CONCLUIDA",
+                inicio,
+                fim);
+        if (transacoes.isEmpty()) {
+            return Optional.empty();
+        }
+
+        List<LedgerSettlementEventPublisher.SettlementEntry> lancamentos =
+                new ArrayList<>(transacoes.size());
+        for (Transacao transacao : transacoes) {
+            lancamentos.add(LedgerSettlementEventPublisher.SettlementEntry.fromTransaction(
+                    transacao,
+                    modalidade(transacao)));
+        }
+
+        String batchId = "EBC-SETTLE-" + dataReferencia.format(SUFIXO_LOTE);
+        LedgerSettlementEventPublisher.SettlementBatch lote =
+                eventPublisher.prepareBatch(batchId, dataReferencia, lancamentos);
+        OutboxEvent evento = eventPublisher.publishBatch(lote);
+        if (evento == null || evento.getId() == null) {
+            throw new IllegalStateException(
+                    "O evento da liquidação diária não foi persistido na outbox.");
+        }
+
+        LedgerSettlementBatch registro = new LedgerSettlementBatch();
+        registro.setBatchId(lote.batchId());
+        registro.setReferenceDate(lote.referenceDate());
+        registro.setTransactionCount(lote.transactionCount());
+        registro.setSettledVolume(lote.settledVolume());
+        registro.setOutboxEventId(evento.getId());
+        registro.setStatus(LedgerSettlementBatch.ENFILEIRADO);
+        registro.setCreatedAt(LocalDateTime.now(clock));
+        return Optional.of(batchRepository.save(registro));
+    }
+
+    void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock);
+    }
+
+    private String modalidade(Transacao transacao) {
+        if ("PIX".equals(transacao.getTipo())) {
+            return "PIX";
+        }
+        if ("TRANSFERENCIA".equals(transacao.getTipo())) {
+            return "TED";
+        }
+        throw new IllegalArgumentException(
+                "A modalidade da transação não pode ser conciliada.");
+    }
+}
