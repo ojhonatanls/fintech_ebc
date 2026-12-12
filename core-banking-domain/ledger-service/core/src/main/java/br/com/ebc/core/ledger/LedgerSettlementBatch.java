@@ -17,6 +17,8 @@ import java.util.UUID;
 public class LedgerSettlementBatch {
 
     public static final String ENFILEIRADO = "ENFILEIRADO";
+    public static final String PUBLICADO = "PUBLICADO";
+    public static final String FALHA_FINAL = "FALHA_FINAL";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
