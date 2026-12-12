@@ -17,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -51,6 +53,12 @@ class LimitePixConfiguracaoServiceTest {
 
     @Mock
     private LimitePixAlteracaoRepository alteracaoRepository;
+
+    @Mock
+    private LimiteDiarioRepository limiteDiarioRepository;
+
+    @Mock
+    private LimiteNoturnoPixRepository limiteNoturnoRepository;
 
     @Mock
     private OutboxEventService outboxEventService;
@@ -84,6 +92,43 @@ class LimitePixConfiguracaoServiceTest {
                 () -> assertNull(resposta.limiteDiarioPendente()),
                 () -> assertNull(resposta.limiteNoturnoPendente()));
         verify(configuracaoRepository, never()).save(any());
+    }
+
+    @Test
+    void retornaConsumoESaldoDosLimitesNaJanelaLocalAtual() {
+        when(configuracaoRepository.findByIdForUpdate(41L))
+                .thenReturn(Optional.of(configuracao("10000.00", "500.00")));
+        when(limiteDiarioRepository.findByContaIdAndData(41L, LocalDate.of(2026, 12, 12)))
+                .thenReturn(limiteDiario(41L, LocalDate.of(2026, 12, 12), "7500.00"));
+        when(limiteNoturnoRepository.findByContaIdAndDataJanela(
+                41L, LocalDate.of(2026, 12, 11)))
+                .thenReturn(limiteNoturno(41L, LocalDate.of(2026, 12, 11), "300.00"));
+
+        LimitePixResponse resposta = service.consultar("cliente@ebc.com", 41L);
+
+        assertAll(
+                () -> assertEquals(new BigDecimal("7500.00"), resposta.utilizadoDiario()),
+                () -> assertEquals(new BigDecimal("2500.00"), resposta.restanteDiario()),
+                () -> assertEquals(new BigDecimal("300.00"), resposta.utilizadoNoturno()),
+                () -> assertEquals(new BigDecimal("200.00"), resposta.restanteNoturno()),
+                () -> assertEquals(LocalDate.of(2026, 12, 11), resposta.dataJanelaNoturna()),
+                () -> assertTrue(resposta.periodoNoturno()));
+    }
+
+    @Test
+    void naoExibeSaldoNegativoQuandoConsumoSuperaLimiteReduzido() {
+        when(configuracaoRepository.findByIdForUpdate(41L))
+                .thenReturn(Optional.of(configuracao("100.00", "50.00")));
+        when(limiteDiarioRepository.findByContaIdAndData(41L, LocalDate.of(2026, 12, 12)))
+                .thenReturn(limiteDiario(41L, LocalDate.of(2026, 12, 12), "125.00"));
+        when(limiteNoturnoRepository.findByContaIdAndDataJanela(
+                41L, LocalDate.of(2026, 12, 11)))
+                .thenReturn(limiteNoturno(41L, LocalDate.of(2026, 12, 11), "70.00"));
+
+        LimitePixResponse resposta = service.consultar("cliente@ebc.com", 41L);
+
+        assertEquals(BigDecimal.ZERO.setScale(2), resposta.restanteDiario());
+        assertEquals(BigDecimal.ZERO.setScale(2), resposta.restanteNoturno());
     }
 
     @Test
@@ -345,5 +390,21 @@ class LimitePixConfiguracaoServiceTest {
         alteracao.setSolicitadoEm(AGORA);
         alteracao.setEfetivoEm(AGORA.plusHours(24));
         return alteracao;
+    }
+
+    private LimiteDiario limiteDiario(Long contaId, LocalDate data, String total) {
+        LimiteDiario limite = new LimiteDiario();
+        limite.setContaId(contaId);
+        limite.setData(data);
+        limite.setTotal(new BigDecimal(total));
+        return limite;
+    }
+
+    private LimiteNoturnoPix limiteNoturno(Long contaId, LocalDate data, String total) {
+        LimiteNoturnoPix limite = new LimiteNoturnoPix();
+        limite.setContaId(contaId);
+        limite.setDataJanela(data);
+        limite.setTotal(new BigDecimal(total));
+        return limite;
     }
 }
