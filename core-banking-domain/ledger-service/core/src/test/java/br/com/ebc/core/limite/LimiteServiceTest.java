@@ -1,6 +1,7 @@
 package br.com.ebc.core.limite;
 
 import br.com.ebc.core.common.exception.BusinessException;
+import br.com.ebc.pix.engine.PixLimitCalculatorService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -18,7 +19,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
@@ -210,6 +213,57 @@ class LimiteServiceTest {
         assertEquals("Limite diario PIX excedido.", erro.getMessage());
         verify(repo, never()).save(any(LimiteDiario.class));
         verifyNoInteractions(limiteNoturnoRepository);
+    }
+
+    @Test
+    void avaliacaoPreviaAprovadaCalculaSaldoSemConsumirLimite() {
+        fixarRelogio("2026-12-07T21:00:00Z");
+        LimiteDiario diario = limiteDiario(1L, LocalDate.of(2026, 12, 7), "100.00");
+        when(repo.findByContaIdAndData(1L, LocalDate.of(2026, 12, 7))).thenReturn(diario);
+        when(limitePixConfiguracaoService.obterLimitesAtivos(
+                1L, LocalDateTime.of(2026, 12, 7, 21, 0)))
+                .thenReturn(new LimitePixConfiguracaoService.LimitesAtivos(
+                        new BigDecimal("20000.00"), new BigDecimal("1000.00")));
+
+        LimitePixAvaliacaoResponse resposta =
+                service.avaliarPix(1L, "titular@ebc.com", new BigDecimal("0.02"));
+
+        assertAll(
+                () -> assertTrue(resposta.aprovada()),
+                () -> assertEquals(
+                        PixLimitCalculatorService.LimitReason.APPROVED, resposta.motivo()),
+                () -> assertEquals(new BigDecimal("19899.98"), resposta.restanteDiario()),
+                () -> assertFalse(resposta.periodoNoturno()));
+        verify(limitePixConfiguracaoService).validarTitular("titular@ebc.com", 1L);
+        verify(repo, never()).save(any(LimiteDiario.class));
+        verifyNoInteractions(limiteNoturnoRepository);
+    }
+
+    @Test
+    void avaliacaoPreviaInformaLimiteNoturnoSemGravarConsumo() {
+        fixarRelogio("2026-12-07T23:00:00Z");
+        when(repo.findByContaIdAndData(1L, LocalDate.of(2026, 12, 7)))
+                .thenReturn(limiteDiario(1L, LocalDate.of(2026, 12, 7), "100.00"));
+        when(limiteNoturnoRepository.findByContaIdAndDataJanela(
+                1L, LocalDate.of(2026, 12, 7)))
+                .thenReturn(limiteNoturno(1L, LocalDate.of(2026, 12, 7), "999.50"));
+        when(limitePixConfiguracaoService.obterLimitesAtivos(
+                1L, LocalDateTime.of(2026, 12, 7, 23, 0)))
+                .thenReturn(new LimitePixConfiguracaoService.LimitesAtivos(
+                        new BigDecimal("20000.00"), new BigDecimal("1000.00")));
+
+        LimitePixAvaliacaoResponse resposta =
+                service.avaliarPix(1L, "titular@ebc.com", BigDecimal.ONE);
+
+        assertAll(
+                () -> assertFalse(resposta.aprovada()),
+                () -> assertEquals(
+                        PixLimitCalculatorService.LimitReason.NIGHT_LIMIT_EXCEEDED,
+                        resposta.motivo()),
+                () -> assertEquals(new BigDecimal("0.50"), resposta.restanteNoturno()),
+                () -> assertTrue(resposta.periodoNoturno()));
+        verify(repo, never()).save(any(LimiteDiario.class));
+        verify(limiteNoturnoRepository, never()).save(any(LimiteNoturnoPix.class));
     }
 
     @Test
