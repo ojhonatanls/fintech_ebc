@@ -551,9 +551,3 @@ Não tem problema. Faça assim:
 3. Procure issues com a label `good first issue`, quando houver, ou comece por uma das "primeiras contribuições sugeridas" acima.
 
 Todo conhecimento ajuda um laboratório que simula uma empresa real, e empresas reais precisam de gente de todas as áreas.
-
----
-
-**Evolution Bank Corp.**
-
-*Confiança. Tecnologia. Evolução.*
