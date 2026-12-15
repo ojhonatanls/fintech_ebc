@@ -64,7 +64,7 @@ As ferramentas abaixo compõem o ambiente recomendado de desenvolvimento. Alguma
 | --- | --- | --- |
 | Git | Controle de versão | [https://git-scm.com](https://git-scm.com) |
 | GitHub | Colaboração e revisão de código | [https://docs.github.com](https://docs.github.com) |
-| Visual Studio Code | Editor de código | [https://code.visualstudio.com](https://code.visualstudio.com) |
+| Kate | Editor de código | [https://kate-editor.org/pt-br/](https://kate-editor.org/pt-br/) |
 | IntelliJ IDEA | Desenvolvimento Java | [https://www.jetbrains.com/idea](https://www.jetbrains.com/idea) |
 | Docker | Ambientes isolados e serviços auxiliares | [https://docs.docker.com](https://docs.docker.com) |
 
