@@ -479,7 +479,3 @@ A Evolution Bank Corp. é um projeto em evolução contínua.
 Cada contribuição deve fortalecer a qualidade, a segurança, a consistência e a capacidade de evolução da plataforma.
 
 A colaboração técnica é fundamental para construir uma base sólida e sustentável.
-
-**Evolution Bank Corp.**
-
-*Confiança. Tecnologia. Evolução.*
