@@ -102,11 +102,16 @@ public class FaturaCartaoService {
     public PagamentoFaturaResponse pagarFatura(
             String email, UUID faturaId, PagamentoFaturaRequest request) {
         Cliente titular = localizarTitular(email);
-        FaturaCartao fatura = faturaRepository.findByFaturaIdForUpdate(faturaId)
+        FaturaCartao referenciaFatura = faturaRepository.findByFaturaId(faturaId)
                 .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
         Cartao cartao = cartaoRepository.findByIdAndClienteIdForUpdate(
-                        fatura.getCartaoId(), titular.getId())
+                        referenciaFatura.getCartaoId(), titular.getId())
                 .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        FaturaCartao fatura = faturaRepository.findByFaturaIdForUpdate(faturaId)
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        if (!cartao.getId().equals(fatura.getCartaoId())) {
+            throw new BusinessException("Fatura nao encontrada");
+        }
 
         validarPagamento(request);
         Transacao pagamentoExistente = transacaoRepository
@@ -191,8 +196,8 @@ public class FaturaCartaoService {
                 .map(Transacao::getValor)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
-        FaturaCartao faturaAnterior = faturaAnterior(cartao.getId());
-        BigDecimal saldoAnterior = saldoAnterior(faturaAnterior);
+        List<FaturaCartao> faturasAnteriores = faturasAnteriores(cartao.getId());
+        BigDecimal saldoAnterior = saldoAnterior(faturasAnteriores);
         InvoiceClosingCalculatorService.InvoiceClosing fechamento =
                 calculadoraFechamento.calculate(
                         new InvoiceClosingCalculatorService.InvoiceInput(
@@ -220,9 +225,13 @@ public class FaturaCartaoService {
             fatura.setPagaEm(fatura.getFechadaEm());
         }
         FaturaCartao salva = faturaRepository.save(fatura);
-        if (faturaAnterior != null && saldoAnterior.signum() > 0) {
-            faturaAnterior.setStatus(FaturaCartao.STATUS_CONSOLIDADA);
-            faturaRepository.save(faturaAnterior);
+        for (FaturaCartao faturaAnterior : faturasAnteriores) {
+            BigDecimal saldoFaturaAnterior = calculadoraFatura.calculateRemainingBalance(
+                    faturaAnterior.getValorTotal(), faturaAnterior.getValorPago());
+            if (saldoFaturaAnterior.signum() > 0) {
+                faturaAnterior.setStatus(FaturaCartao.STATUS_CONSOLIDADA);
+                faturaRepository.save(faturaAnterior);
+            }
         }
 
         cartao.setSaldoDevedor(fechamento.nextInvoiceBalance());
@@ -244,18 +253,17 @@ public class FaturaCartaoService {
         return new FaturaCartaoDetalhe(salva, itens);
     }
 
-    private FaturaCartao faturaAnterior(Long cartaoId) {
-        return faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
-                        cartaoId, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL))
-                .orElse(null);
+    private List<FaturaCartao> faturasAnteriores(Long cartaoId) {
+        return faturaRepository.findByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+                cartaoId, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL));
     }
 
-    private BigDecimal saldoAnterior(FaturaCartao fatura) {
-        if (fatura == null) {
-            return BigDecimal.ZERO.setScale(2);
-        }
-        return calculadoraFatura.calculateRemainingBalance(
-                fatura.getValorTotal(), fatura.getValorPago());
+    private BigDecimal saldoAnterior(List<FaturaCartao> faturas) {
+        return faturas.stream()
+                .map(fatura -> calculadoraFatura.calculateRemainingBalance(
+                        fatura.getValorTotal(), fatura.getValorPago()))
+                .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add)
+                .setScale(2, RoundingMode.UNNECESSARY);
     }
 
     private FaturaCartaoDetalhe detalhar(FaturaCartao fatura) {
