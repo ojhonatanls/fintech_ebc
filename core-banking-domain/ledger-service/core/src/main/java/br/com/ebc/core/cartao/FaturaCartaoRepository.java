@@ -20,6 +20,9 @@ public interface FaturaCartaoRepository extends JpaRepository<FaturaCartao, Long
 
     List<FaturaCartao> findByCartaoIdOrderByPeriodoFimDesc(Long cartaoId);
 
+    List<FaturaCartao> findByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+            Long cartaoId, List<String> status);
+
     Optional<FaturaCartao> findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
             Long cartaoId, List<String> status);
 
