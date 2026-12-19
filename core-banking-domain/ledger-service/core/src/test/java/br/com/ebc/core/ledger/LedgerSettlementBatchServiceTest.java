@@ -99,6 +99,7 @@ class LedgerSettlementBatchServiceTest {
         assertEquals("EBC-SETTLE-20261211", resultado.get().getBatchId());
         assertEquals(2, resultado.get().getTransactionCount());
         assertEquals(new BigDecimal("19.75"), resultado.get().getSettledVolume());
+        assertEquals(lote.sourceDigest(), resultado.get().getSourceDigest());
         assertEquals(evento.getId(), resultado.get().getOutboxEventId());
         assertEquals(LedgerSettlementBatch.ENFILEIRADO, resultado.get().getStatus());
 
