@@ -43,6 +43,9 @@ jwt:
   secret: ${JWT_SECRET}
   expiration: ${JWT_EXPIRATION:86400000}
 
+settlement:
+  bank-hmac-secret: ${SETTLEMENT_BANK_HMAC_SECRET:}
+
 logging:
   level:
     root: WARN
