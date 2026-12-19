@@ -36,6 +36,9 @@ public class LedgerSettlementBatch {
     @Column(name = "settled_volume", nullable = false, precision = 18, scale = 2)
     private BigDecimal settledVolume;
 
+    @Column(name = "source_digest", nullable = false, length = 64)
+    private String sourceDigest;
+
     @Column(name = "outbox_event_id", nullable = false, unique = true)
     private UUID outboxEventId;
 
@@ -83,6 +86,14 @@ public class LedgerSettlementBatch {
 
     public void setSettledVolume(BigDecimal settledVolume) {
         this.settledVolume = settledVolume;
+    }
+
+    public String getSourceDigest() {
+        return sourceDigest;
+    }
+
+    public void setSourceDigest(String sourceDigest) {
+        this.sourceDigest = sourceDigest;
     }
 
     public UUID getOutboxEventId() {
