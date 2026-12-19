@@ -1,5 +1,7 @@
 package br.com.ebc.core.pix;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -20,6 +22,18 @@ public interface PixDevolucaoRepository extends JpaRepository<PixDevolucao, Long
             + "and d.status = 'CONCLUIDA'")
     BigDecimal totalConcluidoPorTransacaoOriginal(
             @Param("transacaoOriginalId") Long transacaoOriginalId);
+
+    @Query("select coalesce(sum(d.valor), 0) from PixDevolucao d "
+            + "where d.transacaoOriginalId = :transacaoOriginalId "
+            + "and d.clienteId = :clienteId and d.status = 'CONCLUIDA'")
+    BigDecimal totalConcluidoPorTransacaoOriginalECliente(
+            @Param("transacaoOriginalId") Long transacaoOriginalId,
+            @Param("clienteId") Long clienteId);
+
+    Page<PixDevolucao> findByTransacaoOriginalIdAndClienteIdOrderByCriadoEmDescIdDesc(
+            Long transacaoOriginalId,
+            Long clienteId,
+            Pageable pageable);
 
     @Modifying
     @Query(value = "INSERT INTO pix_devolucao "
