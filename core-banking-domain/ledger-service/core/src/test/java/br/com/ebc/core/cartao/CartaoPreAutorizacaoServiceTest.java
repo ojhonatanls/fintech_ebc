@@ -10,9 +10,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,12 +22,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class CartaoPreAutorizacaoServiceTest {
+    private static final List<String> STATUS_RETENCAO_ATIVA = List.of(
+            CartaoPreAutorizacao.ABERTA,
+            CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA);
+
     @Mock
     private CartaoRepository cartaoRepository;
     @Mock
@@ -45,11 +53,16 @@ class CartaoPreAutorizacaoServiceTest {
     @Test
     void reservaValorEReduzLimiteDisponivel() {
         Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("100.00"));
-        when(cartaoRepository.findById(31L)).thenReturn(Optional.of(cartao));
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findVencidasPorCartaoForUpdate(
+                eq(31L), eq(STATUS_RETENCAO_ATIVA), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         when(retencaoRepository.findByChaveRede("rede-123")).thenReturn(Optional.empty());
-        when(retencaoRepository.findByRetencaoId(any())).thenReturn(Optional.empty());
-        when(retencaoRepository.save(any())).thenAnswer(invocation -> {
-            CartaoPreAutorizacao retencao = invocation.getArgument(0);
+        when(retencaoRepository.findByRetencaoId(any(UUID.class)))
+                .thenReturn(Optional.empty());
+        when(retencaoRepository.save(any(CartaoPreAutorizacao.class))).thenAnswer(invocation -> {
+            CartaoPreAutorizacao retencao =
+                    invocation.getArgument(0, CartaoPreAutorizacao.class);
             retencao.setId(91L);
             return retencao;
         });
@@ -72,7 +85,10 @@ class CartaoPreAutorizacaoServiceTest {
     @Test
     void rejeitaReservaQuandoLimiteInsuficiente() {
         Cartao cartao = cartao(new BigDecimal("500.00"), new BigDecimal("480.00"));
-        when(cartaoRepository.findById(31L)).thenReturn(Optional.of(cartao));
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findVencidasPorCartaoForUpdate(
+                eq(31L), eq(STATUS_RETENCAO_ATIVA), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         assertThrows(BusinessException.class, () -> service.autorizar(
                 31L,
                 new CartaoPreAutorizacaoRequest(
@@ -82,7 +98,7 @@ class CartaoPreAutorizacaoServiceTest {
                         UUID.randomUUID(),
                         600)));
 
-        verify(retencaoRepository, never()).save(any());
+        verify(retencaoRepository, never()).save(any(CartaoPreAutorizacao.class));
     }
 
     @Test
@@ -90,7 +106,10 @@ class CartaoPreAutorizacaoServiceTest {
         UUID chave = UUID.fromString("22222222-2222-2222-2222-222222222222");
         Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("100.00"));
         CartaoPreAutorizacao existente = retencao(chave, new BigDecimal("250.00"));
-        when(cartaoRepository.findById(31L)).thenReturn(Optional.of(cartao));
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findVencidasPorCartaoForUpdate(
+                eq(31L), eq(STATUS_RETENCAO_ATIVA), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         when(retencaoRepository.findByRetencaoId(chave)).thenReturn(Optional.of(existente));
 
         CartaoPreAutorizacaoResponse resposta = service.autorizar(
@@ -104,8 +123,8 @@ class CartaoPreAutorizacaoServiceTest {
 
         assertEquals(chave, resposta.retencaoId());
         assertEquals(CartaoPreAutorizacao.ABERTA, resposta.status());
-        verify(retencaoRepository, never()).save(any());
-        verify(cartaoRepository, never()).save(any());
+        verify(retencaoRepository, never()).save(any(CartaoPreAutorizacao.class));
+        verify(cartaoRepository, never()).save(any(Cartao.class));
     }
 
     @Test
@@ -115,16 +134,20 @@ class CartaoPreAutorizacaoServiceTest {
         CartaoPreAutorizacao retencao = retencao(retencaoId, new BigDecimal("250.00"));
         Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
         when(capturaRepository.findByCapturaId(capturaId)).thenReturn(Optional.empty());
+        when(retencaoRepository.findByRetencaoId(retencaoId))
+                .thenReturn(Optional.of(retencao));
         when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId))
                 .thenReturn(Optional.of(retencao));
-        when(cartaoRepository.findById(31L)).thenReturn(Optional.of(cartao));
-        when(retencaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        when(transacaoRepository.save(any())).thenAnswer(invocation -> {
-            Transacao transacao = invocation.getArgument(0);
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.save(any(CartaoPreAutorizacao.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(transacaoRepository.save(any(Transacao.class))).thenAnswer(invocation -> {
+            Transacao transacao = invocation.getArgument(0, Transacao.class);
             transacao.setId(501L);
             return transacao;
         });
-        when(capturaRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(capturaRepository.save(any(CartaoPreAutorizacaoCaptura.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         CartaoPreAutorizacaoCaptura captura = service.capturar(
                 retencaoId,
@@ -135,8 +158,8 @@ class CartaoPreAutorizacaoServiceTest {
         assertEquals(CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA, retencao.getStatus());
         assertEquals(new BigDecimal("150.00"), retencao.restante());
         verify(lancamentoContabilService).registrarOperacaoContabil(
-                any(), any(), any(), any());
-        verify(outboxEventService).enfileirarTransacao(any(), any());
+                any(Transacao.class), any(BigDecimal.class), anyString(), anyString());
+        verify(outboxEventService).enfileirarTransacao(anyString(), any(Transacao.class));
     }
 
     @Test
@@ -151,7 +174,7 @@ class CartaoPreAutorizacaoServiceTest {
         anterior.setValor(new BigDecimal("100.00"));
         anterior.setCapturadaEm(LocalDateTime.now());
         when(capturaRepository.findByCapturaId(capturaId)).thenReturn(Optional.of(anterior));
-        when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId))
+        when(retencaoRepository.findByRetencaoId(retencaoId))
                 .thenReturn(Optional.of(retencao));
 
         CartaoPreAutorizacaoCaptura resposta = service.capturar(
@@ -160,7 +183,7 @@ class CartaoPreAutorizacaoServiceTest {
 
         assertEquals(capturaId, resposta.getCapturaId());
         assertEquals(new BigDecimal("100.00"), resposta.getValor());
-        verify(transacaoRepository, never()).save(any());
+        verify(transacaoRepository, never()).save(any(Transacao.class));
     }
 
     @Test
@@ -168,10 +191,13 @@ class CartaoPreAutorizacaoServiceTest {
         UUID retencaoId = UUID.fromString("77777777-7777-7777-7777-777777777777");
         CartaoPreAutorizacao retencao = retencao(retencaoId, new BigDecimal("250.00"));
         Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
+        when(retencaoRepository.findByRetencaoId(retencaoId))
+                .thenReturn(Optional.of(retencao));
         when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId))
                 .thenReturn(Optional.of(retencao));
-        when(cartaoRepository.findById(31L)).thenReturn(Optional.of(cartao));
-        when(retencaoRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.save(any(CartaoPreAutorizacao.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
 
         CartaoPreAutorizacaoResponse resposta = service.cancelar(
                 retencaoId, new CartaoCancelarRetencaoRequest("Pedido cancelado"));
@@ -179,6 +205,118 @@ class CartaoPreAutorizacaoServiceTest {
         assertEquals(CartaoPreAutorizacao.CANCELADA, resposta.status());
         assertEquals(BigDecimal.ZERO.setScale(2), cartao.getSaldoDevedor());
         verify(cartaoRepository).save(cartao);
+    }
+
+    @Test
+    void expiracaoLiberaRetencaoAbertaEPublicaEventoIdempotente() {
+        UUID retencaoId = UUID.fromString("88888888-8888-8888-8888-888888888888");
+        CartaoPreAutorizacao retencao = retencao(
+                retencaoId,
+                new BigDecimal("250.00"));
+        retencao.setExpiraEm(LocalDateTime.now().minusSeconds(1));
+        Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
+        when(retencaoRepository
+                .findByStatusInAndExpiraEmLessThanEqualOrderByExpiraEmAscIdAsc(
+                        eq(STATUS_RETENCAO_ATIVA),
+                        any(LocalDateTime.class),
+                        eq(PageRequest.of(0, 100))))
+                .thenReturn(List.of(retencao))
+                .thenReturn(List.of());
+        when(cartaoRepository.findByIdForUpdate(31L))
+                .thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId))
+                .thenReturn(Optional.of(retencao));
+
+        assertEquals(1, service.expirarRetencoesVencidas());
+        assertEquals(0, service.expirarRetencoesVencidas());
+
+        assertEquals(CartaoPreAutorizacao.EXPIRADA, retencao.getStatus());
+        assertEquals(new BigDecimal("0.00"), cartao.getSaldoDevedor());
+        org.mockito.ArgumentCaptor<String> payload =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(outboxEventService).enfileirar(
+                eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"),
+                eq(91L),
+                payload.capture());
+        assertTrue(payload.getValue().contains("\"valorLiberado\":\"250.00\""));
+        assertEquals(2, retencao.getVersao());
+    }
+
+    @Test
+    void expiracaoDeCapturaParcialLiberaSomenteOValorNaoCapturado() {
+        UUID retencaoId = UUID.fromString("99999999-9999-9999-9999-999999999999");
+        CartaoPreAutorizacao retencao = retencao(
+                retencaoId,
+                new BigDecimal("250.00"));
+        retencao.setValorCapturado(new BigDecimal("100.00"));
+        retencao.setStatus(CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA);
+        retencao.setExpiraEm(LocalDateTime.now().minusSeconds(1));
+        Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
+        when(retencaoRepository
+                .findByStatusInAndExpiraEmLessThanEqualOrderByExpiraEmAscIdAsc(
+                        eq(STATUS_RETENCAO_ATIVA),
+                        any(LocalDateTime.class),
+                        eq(PageRequest.of(0, 100))))
+                .thenReturn(List.of(retencao));
+        when(cartaoRepository.findByIdForUpdate(31L))
+                .thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId))
+                .thenReturn(Optional.of(retencao));
+
+        assertEquals(1, service.expirarRetencoesVencidas());
+
+        assertEquals(CartaoPreAutorizacao.EXPIRADA, retencao.getStatus());
+        assertEquals(new BigDecimal("100.00"), retencao.getValorCapturado());
+        assertEquals(new BigDecimal("100.00"), cartao.getSaldoDevedor());
+        verify(outboxEventService).enfileirar(
+                eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"),
+                eq(91L),
+                org.mockito.ArgumentMatchers.argThat(payload ->
+                        payload.contains("\"valorLiberado\":\"150.00\"")
+                                && payload.contains("\"valorCapturado\":\"100.00\"")));
+    }
+
+    @Test
+    void novaAutorizacaoRecuperaLimiteDeRetencoesVencidasDoCartao() {
+        UUID vencidaId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        UUID novaRetencaoId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        CartaoPreAutorizacao vencida = retencao(vencidaId, new BigDecimal("250.00"));
+        vencida.setExpiraEm(LocalDateTime.now().minusSeconds(1));
+        Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
+        when(cartaoRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cartao));
+        when(retencaoRepository.findVencidasPorCartaoForUpdate(
+                eq(31L), eq(STATUS_RETENCAO_ATIVA), any(LocalDateTime.class)))
+                .thenReturn(List.of(vencida));
+        when(retencaoRepository.findByRetencaoId(novaRetencaoId))
+                .thenReturn(Optional.empty());
+        when(retencaoRepository.findByChaveRede("rede-nova"))
+                .thenReturn(Optional.empty());
+        when(retencaoRepository.save(any(CartaoPreAutorizacao.class)))
+                .thenAnswer(invocation -> {
+            CartaoPreAutorizacao salva =
+                    invocation.getArgument(0, CartaoPreAutorizacao.class);
+            if (salva.getId() == null) {
+                salva.setId(92L);
+            }
+            return salva;
+        });
+
+        CartaoPreAutorizacaoResponse resposta = service.autorizar(
+                31L,
+                new CartaoPreAutorizacaoRequest(
+                        new BigDecimal("100.00"),
+                        "rede-nova",
+                        "Compra",
+                        novaRetencaoId,
+                        60));
+
+        assertEquals(new BigDecimal("100.00"), cartao.getSaldoDevedor());
+        assertEquals(CartaoPreAutorizacao.EXPIRADA, vencida.getStatus());
+        assertEquals(novaRetencaoId, resposta.retencaoId());
+        verify(outboxEventService).enfileirar(
+                eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"),
+                eq(91L),
+                anyString());
     }
 
     private Cartao cartao(BigDecimal limite, BigDecimal saldoDevedor) {
