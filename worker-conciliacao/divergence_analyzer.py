@@ -37,6 +37,8 @@ class DivergenceAnalyzer:
             if not isinstance(finding, ReconciliationFinding):
                 raise TypeError("report contains an unsupported finding")
             alert_id = f"{report.batch_id}:{finding.transaction_id}:{finding.code}"
+            if report.reconciliation_id is not None:
+                alert_id += f":{report.reconciliation_id}"
             if alert_id in seen_ids:
                 continue
             seen_ids.add(alert_id)
