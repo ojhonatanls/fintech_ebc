@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -122,6 +124,28 @@ class LedgerSettlementReconciliationServiceTest {
                 eq(LedgerSettlementEventPublisher.RECONCILIATION_EVENT_TYPE),
                 eq(batch.getId()),
                 anyString());
+    }
+
+    @Test
+    void acceptsWorkerMoneyStringsWithoutBinaryFloatingPointConversion() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        SettlementReconciliationRequest request = objectMapper.readValue(
+                """
+                        {
+                          "submissionId": "%s",
+                          "entries": [
+                            {
+                              "transactionId": 41,
+                              "rail": "PIX",
+                              "amount": "12.50"
+                            }
+                          ]
+                        }
+                        """.formatted(submissionId),
+                SettlementReconciliationRequest.class);
+
+        assertEquals(submissionId, request.submissionId());
+        assertEquals(new BigDecimal("12.50"), request.entries().get(0).amount());
     }
 
     @Test
@@ -286,6 +310,64 @@ class LedgerSettlementReconciliationServiceTest {
                 readSignature(submitted.reconciliationId()));
 
         assertEquals(submitted, retrieved);
+    }
+
+    @Test
+    void recoversPersistedSubmissionAfterAnUncertainPartnerResponse() {
+        List<LedgerSettlementBatchItem> items = expectedItems();
+        LedgerSettlementBatch batch = batch(items);
+        SettlementReconciliationRequest request = new SettlementReconciliationRequest(
+                UUID.randomUUID(),
+                List.of(
+                        bankEntry(41L, "PIX", "12.50"),
+                        bankEntry(42L, "TED", "7.25")));
+        prepare(batch, items, request);
+        SettlementReconciliationResponse submitted =
+                service.reconcile(BATCH_ID, request, signature("POST", request));
+        when(batchRepository.findByBatchId(BATCH_ID)).thenReturn(Optional.of(batch));
+        when(reconciliationRepository.findByBatchIdAndSubmissionId(
+                batch.getId(), request.submissionId()))
+                .thenReturn(Optional.of(savedReconciliation.get()));
+        when(lineRepository.findByReconciliationIdOrderByTransacaoIdAsc(
+                submitted.reconciliationId())).thenReturn(savedLines.get());
+
+        SettlementReconciliationResponse recovered = service.getBySubmissionId(
+                BATCH_ID,
+                request.submissionId(),
+                signature("GET", request));
+
+        assertEquals(submitted, recovered);
+    }
+
+    @Test
+    void rejectsSubmissionRecoveryWithoutItsPartnerSignature() {
+        UUID submissionId = UUID.randomUUID();
+
+        assertThrows(BusinessException.class,
+                () -> service.getBySubmissionId(BATCH_ID, submissionId, "0".repeat(64)));
+
+        verify(batchRepository, never()).findByBatchId(anyString());
+        verify(reconciliationRepository, never())
+                .findByBatchIdAndSubmissionId(any(), any());
+    }
+
+    @Test
+    void reportsMissingSubmissionAsNotFoundForSafeWorkerRetry() {
+        UUID submissionId = UUID.randomUUID();
+        LedgerSettlementBatch batch = batch(expectedItems());
+        when(batchRepository.findByBatchId(BATCH_ID)).thenReturn(Optional.of(batch));
+        when(reconciliationRepository.findByBatchIdAndSubmissionId(
+                batch.getId(), submissionId))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.getBySubmissionId(
+                        BATCH_ID,
+                        submissionId,
+                        hmac("GET\n" + BATCH_ID + "\n" + submissionId)));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
     }
 
     @Test
