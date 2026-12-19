@@ -1,12 +1,13 @@
 package br.com.ebc.core.transacao;
 
 import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -53,6 +54,20 @@ public interface TransacaoRepository extends JpaRepository<Transacao, Long> {
             LocalDateTime fim);
 
     Optional<Transacao> findByChaveIdempotencia(UUID chaveIdempotencia);
+
+    Page<Transacao> findByFaturaIdAndTipoAndStatusOrderByCriadoEmDescIdDesc(
+            UUID faturaId,
+            String tipo,
+            String status,
+            Pageable pageable);
+
+    @Query("select coalesce(sum(t.valor), 0) from Transacao t "
+            + "where t.faturaId = :faturaId "
+            + "and t.tipo = :tipo and t.status = :status")
+    BigDecimal somarPagamentosFatura(
+            @Param("faturaId") UUID faturaId,
+            @Param("tipo") String tipo,
+            @Param("status") String status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Transacao t "
