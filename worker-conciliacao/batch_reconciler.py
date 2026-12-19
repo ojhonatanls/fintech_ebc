@@ -25,6 +25,7 @@ class BatchReport:
     matched_total: Decimal
     matched_count: int
     findings: tuple[ReconciliationFinding, ...]
+    reconciliation_id: str | None = None
 
     @property
     def net_variance(self) -> Decimal:
