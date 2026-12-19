@@ -44,6 +44,13 @@ public interface TransacaoRepository extends JpaRepository<Transacao, Long> {
     
     Transacao findByNossoNumero(String nossoNumero);
 
+    Optional<Transacao> findByNossoNumeroAndTipoAndStatus(
+            String nossoNumero,
+            String tipo,
+            String status);
+
+    List<Transacao> findByIdIn(List<Long> ids);
+
     Optional<Transacao> findByParcelaId(Long parcelaId);
 
     List<Transacao> findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
