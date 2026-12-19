@@ -9,12 +9,21 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CartaoPreAutorizacaoService {
+    private static final List<String> STATUS_RETENCAO_ATIVA = List.of(
+            CartaoPreAutorizacao.ABERTA,
+            CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA);
+    private static final int TAMANHO_LOTE_EXPIRACAO = 100;
+    private static final String EVENTO_RETENCAO_EXPIRADA =
+            "CARTAO_PRE_AUTORIZACAO_EXPIRADA";
+
     private final CartaoRepository cartaoRepository;
     private final CartaoPreAutorizacaoRepository retencaoRepository;
     private final CartaoPreAutorizacaoCapturaRepository capturaRepository;
@@ -41,25 +50,15 @@ public class CartaoPreAutorizacaoService {
     public CartaoPreAutorizacaoResponse autorizar(
             Long cartaoId, CartaoPreAutorizacaoRequest request) {
         validarAutorizacao(request);
-        Cartao cartao = cartaoRepository.findById(cartaoId)
-                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
-        if (!"ATIVO".equals(cartao.getStatus()) || !"CREDITO".equals(cartao.getTipo())) {
-            throw new BusinessException("Cartao nao disponivel para pre-autorizacao");
-        }
-        if (cartao.getLimite() == null || cartao.getSaldoDevedor() == null) {
-            throw new BusinessException("Limite do cartao indisponivel");
-        }
         BigDecimal valor = dinheiro(request.valor());
-        BigDecimal disponivel = cartao.getLimite().subtract(cartao.getSaldoDevedor());
-        if (disponivel.compareTo(valor) < 0) {
-            throw new BusinessException("Limite insuficiente. Disponivel: " + disponivel);
-        }
-
         LocalDateTime agora = LocalDateTime.now();
         UUID retencaoId = request.chaveIdempotencia();
         if (retencaoId == null) {
             retencaoId = UUID.randomUUID();
         }
+        Cartao cartao = cartaoRepository.findByIdForUpdate(cartaoId)
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
+        expirarVencidasDoCartao(cartao, agora);
         OptionalRetencao existente = encontrarPorRetencao(retencaoId);
         if (existente.retencao() != null) {
             if (existente.retencao().getCartaoId().equals(cartaoId)
@@ -68,6 +67,17 @@ public class CartaoPreAutorizacaoService {
             }
             throw new BusinessException("Chave de idempotencia ja utilizada em outra retencao");
         }
+        if (!"ATIVO".equals(cartao.getStatus()) || !"CREDITO".equals(cartao.getTipo())) {
+            throw new BusinessException("Cartao nao disponivel para pre-autorizacao");
+        }
+        if (cartao.getLimite() == null || cartao.getSaldoDevedor() == null) {
+            throw new BusinessException("Limite do cartao indisponivel");
+        }
+        BigDecimal disponivel = cartao.getLimite().subtract(cartao.getSaldoDevedor());
+        if (disponivel.compareTo(valor) < 0) {
+            throw new BusinessException("Limite insuficiente. Disponivel: " + disponivel);
+        }
+
         if (retencaoRepository.findByChaveRede(request.chaveRede()).isPresent()) {
             throw new BusinessException("Chave da rede ja utilizada");
         }
@@ -104,17 +114,25 @@ public class CartaoPreAutorizacaoService {
         var capturaAnterior = capturaRepository.findByCapturaId(request.capturaId());
         if (capturaAnterior.isPresent()) {
             CartaoPreAutorizacaoCaptura captura = capturaAnterior.get();
-            if (!captura.getRetencaoId().equals(
-                    retencaoRepository.findByRetencaoIdForUpdate(retencaoId).orElseThrow(
-                            () -> new BusinessException("Retencao nao encontrada")).getId())
+            CartaoPreAutorizacao retencao = retencaoRepository
+                    .findByRetencaoId(retencaoId)
+                    .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
+            if (!captura.getRetencaoId().equals(retencao.getId())
                     || captura.getValor().compareTo(valor) != 0) {
                 throw new BusinessException("Chave de captura ja utilizada em outra operacao");
             }
             return captura;
         }
 
+        CartaoPreAutorizacao referencia = retencaoRepository.findByRetencaoId(retencaoId)
+                .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
+        Cartao cartao = cartaoRepository.findByIdForUpdate(referencia.getCartaoId())
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
         CartaoPreAutorizacao retencao = retencaoRepository.findByRetencaoIdForUpdate(retencaoId)
                 .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
+        if (!Objects.equals(cartao.getId(), retencao.getCartaoId())) {
+            throw new BusinessException("Retencao nao pertence ao cartao autorizado");
+        }
         LocalDateTime agora = LocalDateTime.now();
         if (!CartaoPreAutorizacao.ABERTA.equals(retencao.getStatus())
                 && !CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA.equals(retencao.getStatus())) {
@@ -127,8 +145,6 @@ public class CartaoPreAutorizacaoService {
             throw new BusinessException("Captura excede o saldo autorizado");
         }
 
-        Cartao cartao = cartaoRepository.findById(retencao.getCartaoId())
-                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
         BigDecimal capturado = retencao.getValorCapturado().add(valor)
                 .setScale(2, RoundingMode.UNNECESSARY);
         retencao.setValorCapturado(capturado);
@@ -170,24 +186,111 @@ public class CartaoPreAutorizacaoService {
         if (request == null || request.motivo() == null || request.motivo().isBlank()) {
             throw new BusinessException("Motivo do cancelamento e obrigatorio");
         }
+        CartaoPreAutorizacao referencia = retencaoRepository.findByRetencaoId(retencaoId)
+                .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
+        Cartao cartao = cartaoRepository.findByIdForUpdate(referencia.getCartaoId())
+                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
         CartaoPreAutorizacao retencao = retencaoRepository.findByRetencaoIdForUpdate(retencaoId)
                 .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
-        if (CartaoPreAutorizacao.CANCELADA.equals(retencao.getStatus())) {
+        if (!Objects.equals(cartao.getId(), retencao.getCartaoId())) {
+            throw new BusinessException("Retencao nao pertence ao cartao autorizado");
+        }
+        if (CartaoPreAutorizacao.CANCELADA.equals(retencao.getStatus())
+                || CartaoPreAutorizacao.EXPIRADA.equals(retencao.getStatus())) {
+            return resposta(retencao);
+        }
+        LocalDateTime agora = LocalDateTime.now();
+        if (STATUS_RETENCAO_ATIVA.contains(retencao.getStatus())
+                && !retencao.getExpiraEm().isAfter(agora)) {
+            expirar(cartao, retencao, agora);
             return resposta(retencao);
         }
         if (CartaoPreAutorizacao.CAPTURADA.equals(retencao.getStatus())
                 || retencao.getValorCapturado().signum() > 0) {
             throw new BusinessException("Retencao com captura nao pode ser cancelada");
         }
-        Cartao cartao = cartaoRepository.findById(retencao.getCartaoId())
-                .orElseThrow(() -> new BusinessException("Cartao nao encontrado"));
-        cartao.setSaldoDevedor(cartao.getSaldoDevedor()
-                .subtract(retencao.restante()).setScale(2, RoundingMode.UNNECESSARY));
+        cartao.setSaldoDevedor(saldoMonetario(cartao.getSaldoDevedor())
+                .subtract(dinheiro(retencao.restante()))
+                .setScale(2, RoundingMode.UNNECESSARY));
         cartaoRepository.save(cartao);
         retencao.setStatus(CartaoPreAutorizacao.CANCELADA);
-        retencao.setAtualizadoEm(LocalDateTime.now());
+        retencao.setAtualizadoEm(agora);
         retencao.setVersao(retencao.getVersao() + 1);
         return resposta(retencaoRepository.save(retencao));
+    }
+
+    @Transactional
+    public int expirarRetencoesVencidas() {
+        LocalDateTime agora = LocalDateTime.now();
+        List<CartaoPreAutorizacao> vencidas = retencaoRepository
+                .findByStatusInAndExpiraEmLessThanEqualOrderByExpiraEmAscIdAsc(
+                        STATUS_RETENCAO_ATIVA,
+                        agora,
+                        PageRequest.of(0, TAMANHO_LOTE_EXPIRACAO));
+        int expiradas = 0;
+        for (CartaoPreAutorizacao candidata : vencidas) {
+            Cartao cartao = cartaoRepository.findByIdForUpdate(candidata.getCartaoId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Cartao vinculado a pre-autorizacao nao foi encontrado"));
+            CartaoPreAutorizacao retencao = retencaoRepository
+                    .findByRetencaoIdForUpdate(candidata.getRetencaoId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Pre-autorizacao selecionada para expiracao nao foi encontrada"));
+            if (!Objects.equals(cartao.getId(), retencao.getCartaoId())) {
+                throw new IllegalStateException(
+                        "Pre-autorizacao foi associada a outro cartao");
+            }
+            if (expirar(cartao, retencao, agora)) {
+                expiradas++;
+            }
+        }
+        return expiradas;
+    }
+
+    private void expirarVencidasDoCartao(Cartao cartao, LocalDateTime agora) {
+        List<CartaoPreAutorizacao> vencidas = retencaoRepository
+                .findVencidasPorCartaoForUpdate(
+                        cartao.getId(),
+                        STATUS_RETENCAO_ATIVA,
+                        agora);
+        for (CartaoPreAutorizacao retencao : vencidas) {
+            expirar(cartao, retencao, agora);
+        }
+    }
+
+    private boolean expirar(
+            Cartao cartao,
+            CartaoPreAutorizacao retencao,
+            LocalDateTime agora) {
+        if (!STATUS_RETENCAO_ATIVA.contains(retencao.getStatus())
+                || retencao.getExpiraEm().isAfter(agora)) {
+            return false;
+        }
+        BigDecimal valorLiberado = saldoMonetario(retencao.restante());
+        BigDecimal saldoDevedor = saldoMonetario(cartao.getSaldoDevedor());
+        if (saldoDevedor.compareTo(valorLiberado) < 0) {
+            throw new BusinessException(
+                    "Saldo do cartao inconsistente com a retencao a expirar");
+        }
+        if (valorLiberado.signum() > 0) {
+            cartao.setSaldoDevedor(saldoDevedor.subtract(valorLiberado)
+                    .setScale(2, RoundingMode.UNNECESSARY));
+            cartaoRepository.save(cartao);
+        }
+        retencao.setStatus(CartaoPreAutorizacao.EXPIRADA);
+        retencao.setAtualizadoEm(agora);
+        retencao.setVersao(retencao.getVersao() + 1);
+        retencaoRepository.save(retencao);
+        outboxEventService.enfileirar(
+                EVENTO_RETENCAO_EXPIRADA,
+                retencao.getId(),
+                "{\"retencaoId\":\"" + retencao.getRetencaoId()
+                        + "\",\"cartaoId\":" + cartao.getId()
+                        + ",\"valorLiberado\":\"" + valorLiberado.toPlainString()
+                        + "\",\"valorCapturado\":\""
+                        + retencao.getValorCapturado().toPlainString()
+                        + "\",\"status\":\"EXPIRADA\"}");
+        return true;
     }
 
     private OptionalRetencao encontrarPorRetencao(UUID retencaoId) {
@@ -224,6 +327,17 @@ public class CartaoPreAutorizacaoService {
             return valor.setScale(2, RoundingMode.UNNECESSARY);
         } catch (ArithmeticException exception) {
             throw new BusinessException("Valor deve ter no maximo duas casas decimais");
+        }
+    }
+
+    private BigDecimal saldoMonetario(BigDecimal valor) {
+        if (valor == null || valor.signum() < 0) {
+            throw new BusinessException("Saldo monetario do cartao inconsistente");
+        }
+        try {
+            return valor.setScale(2, RoundingMode.UNNECESSARY);
+        } catch (ArithmeticException exception) {
+            throw new BusinessException("Saldo monetario possui precisao invalida");
         }
     }
 
