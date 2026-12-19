@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -50,5 +51,15 @@ public class FaturaCartaoController {
             @PathVariable UUID faturaId,
             @RequestBody PagamentoFaturaRequest request) {
         return faturaCartaoService.pagarFatura(email, faturaId, request);
+    }
+
+    @GetMapping("/faturas/{faturaId}/pagamentos")
+    public FaturaCartaoPagamentoHistorico consultarPagamentos(
+            @AuthenticationPrincipal String email,
+            @PathVariable UUID faturaId,
+            @RequestParam(defaultValue = "0") int pagina,
+            @RequestParam(defaultValue = "20") int tamanhoPagina) {
+        return faturaCartaoService.consultarPagamentos(
+                email, faturaId, pagina, tamanhoPagina);
     }
 }
