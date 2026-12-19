@@ -119,6 +119,9 @@ public class FaturaCartaoService {
             }
             return respostaPagamento(fatura, pagamentoExistente, true);
         }
+        if (FaturaCartao.STATUS_CONSOLIDADA.equals(fatura.getStatus())) {
+            throw new BusinessException("Fatura consolidada em outra fatura");
+        }
 
         BigDecimal saldoDevedor = calculadoraFatura.calculateRemainingBalance(
                 fatura.getValorTotal(), fatura.getValorPago());
@@ -188,7 +191,8 @@ public class FaturaCartaoService {
                 .map(Transacao::getValor)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal saldoAnterior = saldoAnterior(cartao.getId());
+        FaturaCartao faturaAnterior = faturaAnterior(cartao.getId());
+        BigDecimal saldoAnterior = saldoAnterior(faturaAnterior);
         InvoiceClosingCalculatorService.InvoiceClosing fechamento =
                 calculadoraFechamento.calculate(
                         new InvoiceClosingCalculatorService.InvoiceInput(
@@ -216,6 +220,10 @@ public class FaturaCartaoService {
             fatura.setPagaEm(fatura.getFechadaEm());
         }
         FaturaCartao salva = faturaRepository.save(fatura);
+        if (faturaAnterior != null && saldoAnterior.signum() > 0) {
+            faturaAnterior.setStatus(FaturaCartao.STATUS_CONSOLIDADA);
+            faturaRepository.save(faturaAnterior);
+        }
 
         cartao.setSaldoDevedor(fechamento.nextInvoiceBalance());
         cartaoRepository.save(cartao);
@@ -236,12 +244,18 @@ public class FaturaCartaoService {
         return new FaturaCartaoDetalhe(salva, itens);
     }
 
-    private BigDecimal saldoAnterior(Long cartaoId) {
+    private FaturaCartao faturaAnterior(Long cartaoId) {
         return faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
                         cartaoId, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL))
-                .map(fatura -> calculadoraFatura.calculateRemainingBalance(
-                        fatura.getValorTotal(), fatura.getValorPago()))
-                .orElse(BigDecimal.ZERO.setScale(2));
+                .orElse(null);
+    }
+
+    private BigDecimal saldoAnterior(FaturaCartao fatura) {
+        if (fatura == null) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        return calculadoraFatura.calculateRemainingBalance(
+                fatura.getValorTotal(), fatura.getValorPago());
     }
 
     private FaturaCartaoDetalhe detalhar(FaturaCartao fatura) {
