@@ -78,9 +78,9 @@ class FaturaCartaoServiceTest {
         when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
                 31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
                 .thenReturn(Optional.empty());
-        when(faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+        when(faturaRepository.findByCartaoIdAndStatusInOrderByPeriodoFimDesc(
                 31L, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL)))
-                .thenReturn(Optional.empty());
+                .thenReturn(List.of());
         when(transacaoRepository
                 .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
                         any(), any(), any(), any(), any())).thenReturn(List.of(compra));
@@ -110,6 +110,47 @@ class FaturaCartaoServiceTest {
     }
 
     @Test
+    void consolidaTodosOsSaldosEmAbertoSemDuplicarCobrancas() {
+        Cartao cartao = cartao();
+        FaturaCartao faturaMaisAntiga = fatura(UUID.randomUUID(), "100.00", "50.00");
+        faturaMaisAntiga.setId(89L);
+        FaturaCartao faturaRecente = fatura(UUID.randomUUID(), "80.00", "20.00");
+        faturaRecente.setId(90L);
+        List<FaturaCartao> faturasAnteriores = List.of(faturaRecente, faturaMaisAntiga);
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
+        when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
+                31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
+                .thenReturn(Optional.empty());
+        when(faturaRepository.findByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+                31L, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL)))
+                .thenReturn(faturasAnteriores);
+        when(transacaoRepository
+                .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
+                        any(), any(), any(), any(), any()))
+                .thenReturn(List.of(compra(503L, "25.00")));
+        when(faturaRepository.save(any())).thenAnswer(invocation -> {
+            FaturaCartao faturaSalva = invocation.getArgument(0);
+            if (faturaSalva.getId() == null) {
+                faturaSalva.setId(93L);
+            }
+            return faturaSalva;
+        });
+
+        FaturaCartaoDetalhe detalhe = service.fecharFatura(
+                "cliente@ebc.com", 31L,
+                new FaturaFechamentoRequest(
+                        LocalDate.of(2026, 11, 1),
+                        LocalDate.of(2026, 11, 30),
+                        LocalDate.of(2026, 12, 10)));
+
+        assertEquals(new BigDecimal("135.00"), detalhe.fatura().getValorTotal());
+        assertEquals(FaturaCartao.STATUS_CONSOLIDADA, faturaMaisAntiga.getStatus());
+        assertEquals(FaturaCartao.STATUS_CONSOLIDADA, faturaRecente.getStatus());
+        assertEquals(new BigDecimal("148.50"), cartao.getSaldoDevedor());
+    }
+
+    @Test
     void fechamentoAcumulaSaldoAnteriorComComprasDoCiclo() {
         Cartao cartao = cartao();
         cartao.setSaldoDevedor(new BigDecimal("150.00"));
@@ -121,9 +162,9 @@ class FaturaCartaoServiceTest {
         when(faturaRepository.findByCartaoIdAndPeriodoInicioAndPeriodoFim(
                 31L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)))
                 .thenReturn(Optional.empty());
-        when(faturaRepository.findFirstByCartaoIdAndStatusInOrderByPeriodoFimDesc(
+        when(faturaRepository.findByCartaoIdAndStatusInOrderByPeriodoFimDesc(
                 31L, List.of(FaturaCartao.STATUS_ABERTA, FaturaCartao.STATUS_PARCIAL)))
-                .thenReturn(Optional.of(anterior));
+                .thenReturn(List.of(anterior));
         when(transacaoRepository
                 .findByCartaoIdAndTipoStartingWithAndStatusAndCriadoEmGreaterThanEqualAndCriadoEmLessThan(
                         any(), any(), any(), any(), any())).thenReturn(List.of(compra));
@@ -183,6 +224,7 @@ class FaturaCartaoServiceTest {
         Conta conta = conta();
         UUID chaveIdempotencia = UUID.randomUUID();
         when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId)).thenReturn(Optional.of(fatura));
         when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
         when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao));
         when(transacaoRepository.findByChaveIdempotencia(chaveIdempotencia)).thenReturn(Optional.empty());
@@ -215,6 +257,7 @@ class FaturaCartaoServiceTest {
         anterior.setValor(new BigDecimal("40.00"));
         anterior.setCriadoEm(LocalDateTime.now());
         when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId)).thenReturn(Optional.of(fatura));
         when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
         when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
         when(transacaoRepository.findByChaveIdempotencia(chaveIdempotencia)).thenReturn(Optional.of(anterior));
@@ -233,6 +276,7 @@ class FaturaCartaoServiceTest {
         UUID faturaId = UUID.randomUUID();
         FaturaCartao fatura = fatura(faturaId, "100.00", "80.00");
         when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId)).thenReturn(Optional.of(fatura));
         when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
         when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
         when(transacaoRepository.findByChaveIdempotencia(any())).thenReturn(Optional.empty());
@@ -248,6 +292,7 @@ class FaturaCartaoServiceTest {
         FaturaCartao fatura = fatura(faturaId, "100.00", "40.00");
         fatura.setStatus(FaturaCartao.STATUS_CONSOLIDADA);
         when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId)).thenReturn(Optional.of(fatura));
         when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
         when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
         when(transacaoRepository.findByChaveIdempotencia(any())).thenReturn(Optional.empty());
