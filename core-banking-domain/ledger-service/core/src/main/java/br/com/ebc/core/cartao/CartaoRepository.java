@@ -24,4 +24,8 @@ public interface CartaoRepository extends JpaRepository<Cartao, Long> {
             @Param("clienteId") Long clienteId);
 
     Optional<Cartao> findByIdAndClienteId(Long cartaoId, Long clienteId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Cartao c where c.id = :cartaoId")
+    Optional<Cartao> findByIdForUpdate(@Param("cartaoId") Long cartaoId);
 }
