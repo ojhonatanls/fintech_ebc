@@ -6,6 +6,8 @@ import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
+import br.com.ebc.core.ledger.LancamentoContabil;
+import br.com.ebc.core.ledger.LancamentoContabilRepository;
 import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
@@ -13,6 +15,8 @@ import br.com.ebc.credit.fatura.FaturaService;
 import br.com.ebc.credit.fatura.InvoiceClosingCalculatorService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -26,7 +30,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.never;
@@ -56,6 +62,9 @@ class FaturaCartaoServiceTest {
 
     @Mock
     private LancamentoContabilService lancamentoContabilService;
+
+    @Mock
+    private LancamentoContabilRepository lancamentoRepository;
 
     @Mock
     private OutboxEventService outboxEventService;
@@ -304,6 +313,106 @@ class FaturaCartaoServiceTest {
         verify(contaRepository, never()).findByIdForUpdate(any());
     }
 
+    @Test
+    void consultaHistoricoPersistidoEReconciliaPagamentoComLancamentos() {
+        UUID faturaId = UUID.randomUUID();
+        Transacao pagamento = pagamento(991L, faturaId, "40.00");
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com"))
+                .thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId))
+                .thenReturn(Optional.of(fatura(faturaId, "100.00", "40.00")));
+        when(cartaoRepository.findByIdAndClienteId(31L, 7L))
+                .thenReturn(Optional.of(cartao()));
+        when(transacaoRepository
+                .findByFaturaIdAndTipoAndStatusOrderByCriadoEmDescIdDesc(
+                        faturaId,
+                        "PAGAMENTO_FATURA_CARTAO",
+                        "CONCLUIDA",
+                        PageRequest.of(0, 20)))
+                .thenReturn(new PageImpl<>(
+                        List.of(pagamento),
+                        PageRequest.of(0, 20),
+                        1));
+        when(transacaoRepository.somarPagamentosFatura(
+                faturaId, "PAGAMENTO_FATURA_CARTAO", "CONCLUIDA"))
+                .thenReturn(new BigDecimal("40.00"));
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(991L)))
+                .thenReturn(List.of(
+                        lancamento(991L, 41L, null, "DEBITO", "40.00"),
+                        lancamento(
+                                991L,
+                                null,
+                                "PAGAMENTOS_FATURA_CARTAO_A_RECEBER",
+                                "CREDITO",
+                                "40.00")));
+
+        FaturaCartaoPagamentoHistorico historico = service.consultarPagamentos(
+                "cliente@ebc.com", faturaId, 0, 20);
+
+        assertEquals(new BigDecimal("40.00"), historico.valorPagamentosPersistidos());
+        assertEquals(new BigDecimal("60.00"), historico.saldoDevedor());
+        assertEquals(1, historico.totalPagamentos());
+        assertTrue(historico.valorPagoReconciliado());
+        assertTrue(historico.pagamentos().get(0).lancamentosConciliados());
+        assertEquals(991L, historico.pagamentos().get(0).transacaoId());
+    }
+
+    @Test
+    void indicaDivergenciaEntreFaturaPagamentoELancamentosSemMascararHistorico() {
+        UUID faturaId = UUID.randomUUID();
+        Transacao pagamento = pagamento(992L, faturaId, "40.00");
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com"))
+                .thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId))
+                .thenReturn(Optional.of(fatura(faturaId, "100.00", "50.00")));
+        when(cartaoRepository.findByIdAndClienteId(31L, 7L))
+                .thenReturn(Optional.of(cartao()));
+        when(transacaoRepository
+                .findByFaturaIdAndTipoAndStatusOrderByCriadoEmDescIdDesc(
+                        faturaId,
+                        "PAGAMENTO_FATURA_CARTAO",
+                        "CONCLUIDA",
+                        PageRequest.of(0, 20)))
+                .thenReturn(new PageImpl<>(
+                        List.of(pagamento),
+                        PageRequest.of(0, 20),
+                        1));
+        when(transacaoRepository.somarPagamentosFatura(
+                faturaId, "PAGAMENTO_FATURA_CARTAO", "CONCLUIDA"))
+                .thenReturn(new BigDecimal("40.00"));
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(992L)))
+                .thenReturn(List.of(lancamento(
+                        992L, 41L, null, "DEBITO", "39.00")));
+
+        FaturaCartaoPagamentoHistorico historico = service.consultarPagamentos(
+                "cliente@ebc.com", faturaId, 0, 20);
+
+        assertFalse(historico.valorPagoReconciliado());
+        assertFalse(historico.pagamentos().get(0).lancamentosConciliados());
+        assertEquals(1, historico.pagamentos().size());
+    }
+
+    @Test
+    void impedeHistoricoDeFaturaDeOutroTitularEParametrosDePaginacaoInvalidos() {
+        UUID faturaId = UUID.randomUUID();
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com"))
+                .thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaId(faturaId))
+                .thenReturn(Optional.of(fatura(faturaId, "100.00", "0.00")));
+        when(cartaoRepository.findByIdAndClienteId(31L, 7L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(BusinessException.class, () -> service.consultarPagamentos(
+                "cliente@ebc.com", faturaId, 0, 20));
+        assertThrows(BusinessException.class, () -> service.consultarPagamentos(
+                "cliente@ebc.com", faturaId, 0, 101));
+        verify(transacaoRepository, never())
+                .findByFaturaIdAndTipoAndStatusOrderByCriadoEmDescIdDesc(
+                        any(), any(), any(), any());
+    }
+
     private Cliente titular() {
         Cliente titular = new Cliente();
         titular.setId(7L);
@@ -339,6 +448,33 @@ class FaturaCartaoServiceTest {
         transacao.setDescricao("Mercado");
         transacao.setCriadoEm(LocalDateTime.of(2026, 11, 15, 12, 0));
         return transacao;
+    }
+
+    private Transacao pagamento(Long id, UUID faturaId, String valor) {
+        Transacao transacao = new Transacao();
+        transacao.setId(id);
+        transacao.setContaOrigemId(41L);
+        transacao.setFaturaId(faturaId);
+        transacao.setValor(new BigDecimal(valor));
+        transacao.setTipo("PAGAMENTO_FATURA_CARTAO");
+        transacao.setStatus("CONCLUIDA");
+        transacao.setCriadoEm(LocalDateTime.of(2026, 12, 1, 10, 0));
+        return transacao;
+    }
+
+    private LancamentoContabil lancamento(
+            Long transacaoId,
+            Long contaId,
+            String contaContabil,
+            String lado,
+            String valor) {
+        LancamentoContabil lancamento = new LancamentoContabil();
+        lancamento.setTransacaoId(transacaoId);
+        lancamento.setContaId(contaId);
+        lancamento.setContaContabil(contaContabil);
+        lancamento.setLado(lado);
+        lancamento.setValor(new BigDecimal(valor));
+        return lancamento;
     }
 
     private FaturaCartao fatura(UUID faturaId, String total, String pago) {
