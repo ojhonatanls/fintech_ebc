@@ -19,6 +19,7 @@ public class FaturaCartao {
     public static final String STATUS_ABERTA = "ABERTA";
     public static final String STATUS_PARCIAL = "PARCIAL";
     public static final String STATUS_PAGA = "PAGA";
+    public static final String STATUS_CONSOLIDADA = "CONSOLIDADA";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
