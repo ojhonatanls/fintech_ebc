@@ -95,6 +95,7 @@ public class LedgerSettlementBatchService {
         registro.setReferenceDate(lote.referenceDate());
         registro.setTransactionCount(lote.transactionCount());
         registro.setSettledVolume(lote.settledVolume());
+        registro.setSourceDigest(lote.sourceDigest());
         registro.setOutboxEventId(evento.getId());
         registro.setStatus(LedgerSettlementBatch.ENFILEIRADO);
         registro.setCreatedAt(LocalDateTime.now(clock));
