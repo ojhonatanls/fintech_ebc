@@ -5,6 +5,8 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.LancamentoContabil;
+import br.com.ebc.core.ledger.LancamentoContabilRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
 import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
@@ -18,6 +20,8 @@ import br.com.ebc.pix.engine.PixMedRefundProcessor.RefundRequest;
 import br.com.ebc.pix.engine.PixMedRefundProcessor.RefundStatus;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,9 +36,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 public class PixDevolucaoService {
@@ -53,6 +59,7 @@ public class PixDevolucaoService {
     private final PixDevolucaoRepository devolucaoRepository;
     private final PixDevolucaoIdempotenciaService idempotenciaService;
     private final LancamentoContabilService lancamentoContabilService;
+    private final LancamentoContabilRepository lancamentoRepository;
     private final OutboxEventService outboxEventService;
     private final PixMedRefundProcessor refundProcessor;
     private final ObjectMapper objectMapper;
@@ -65,6 +72,7 @@ public class PixDevolucaoService {
             PixDevolucaoRepository devolucaoRepository,
             PixDevolucaoIdempotenciaService idempotenciaService,
             LancamentoContabilService lancamentoContabilService,
+            LancamentoContabilRepository lancamentoRepository,
             OutboxEventService outboxEventService,
             PixMedRefundProcessor refundProcessor,
             ObjectMapper objectMapper) {
@@ -75,6 +83,7 @@ public class PixDevolucaoService {
                 devolucaoRepository,
                 idempotenciaService,
                 lancamentoContabilService,
+                lancamentoRepository,
                 outboxEventService,
                 refundProcessor,
                 objectMapper,
@@ -88,6 +97,7 @@ public class PixDevolucaoService {
             PixDevolucaoRepository devolucaoRepository,
             PixDevolucaoIdempotenciaService idempotenciaService,
             LancamentoContabilService lancamentoContabilService,
+            LancamentoContabilRepository lancamentoRepository,
             OutboxEventService outboxEventService,
             PixMedRefundProcessor refundProcessor,
             ObjectMapper objectMapper,
@@ -98,6 +108,7 @@ public class PixDevolucaoService {
         this.devolucaoRepository = Objects.requireNonNull(devolucaoRepository);
         this.idempotenciaService = Objects.requireNonNull(idempotenciaService);
         this.lancamentoContabilService = Objects.requireNonNull(lancamentoContabilService);
+        this.lancamentoRepository = Objects.requireNonNull(lancamentoRepository);
         this.outboxEventService = Objects.requireNonNull(outboxEventService);
         this.refundProcessor = Objects.requireNonNull(refundProcessor);
         this.objectMapper = Objects.requireNonNull(objectMapper);
@@ -173,6 +184,166 @@ public class PixDevolucaoService {
         devolucaoRepository.save(devolucao);
         publicarEvento(command, salva, titular);
         return resposta(original, devolucao);
+    }
+
+    @Transactional(
+            readOnly = true,
+            isolation = Isolation.REPEATABLE_READ)
+    public PixDevolucaoHistorico consultarHistorico(
+            String emailTitular,
+            String originalEndToEndId,
+            int pagina,
+            int tamanhoPagina) {
+        if (pagina < 0 || tamanhoPagina < 1 || tamanhoPagina > 100) {
+            throw new BusinessException("A paginação do histórico de devoluções é inválida.");
+        }
+        String endToEndId = identificador(
+                originalEndToEndId,
+                "O EndToEndId original");
+        Cliente titular = localizarTitular(emailTitular);
+        Transacao original = transacaoRepository
+                .findByNossoNumeroAndTipoAndStatus(
+                        endToEndId,
+                        "PIX",
+                        "CONCLUIDA")
+                .orElseThrow(() -> new BusinessException(
+                        "A transação PIX original não foi encontrada ou não está concluída."));
+        validarTransacaoOriginal(original);
+        BigDecimal valorOriginal = valorPositivo(original.getValor());
+        Conta recebedorOriginal = contaRepository.findById(original.getContaDestinoId())
+                .orElseThrow(() -> new BusinessException(
+                        "A conta recebedora da transação original não foi encontrada."));
+        if (!Objects.equals(titular.getId(), recebedorOriginal.getClienteId())) {
+            throw new BusinessException(
+                    "A transação PIX original não foi encontrada ou não está concluída.");
+        }
+
+        Page<PixDevolucao> registros = devolucaoRepository
+                .findByTransacaoOriginalIdAndClienteIdOrderByCriadoEmDescIdDesc(
+                        original.getId(),
+                        titular.getId(),
+                        PageRequest.of(pagina, tamanhoPagina));
+        List<Long> transacaoIds = registros.getContent().stream()
+                .map(PixDevolucao::getTransacaoDevolucaoId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, Transacao> transacoesDevolucao = transacaoIds.isEmpty()
+                ? Map.of()
+                : transacaoRepository.findByIdIn(transacaoIds).stream()
+                        .collect(Collectors.toMap(
+                                Transacao::getId,
+                                transacao -> transacao,
+                                (first, ignored) -> first));
+        List<LancamentoContabil> lancamentos = transacaoIds.isEmpty()
+                ? List.of()
+                : lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                        transacaoIds);
+        Map<Long, List<LancamentoContabil>> lancamentosPorTransacao =
+                lancamentos.stream().collect(Collectors.groupingBy(
+                        LancamentoContabil::getTransacaoId));
+        List<PixDevolucaoHistorico.Devolucao> devolucoes =
+                registros.getContent().stream()
+                        .map(registro -> historicoDevolucao(
+                                registro,
+                                original,
+                                transacoesDevolucao,
+                                lancamentosPorTransacao))
+                        .toList();
+        BigDecimal valorDevolvido = devolucaoRepository
+                .totalConcluidoPorTransacaoOriginalECliente(
+                        original.getId(),
+                        titular.getId());
+        if (valorDevolvido == null) {
+            valorDevolvido = ZERO;
+        }
+        BigDecimal saldoDevolvivel = valorOriginal.subtract(valorDevolvido);
+
+        return new PixDevolucaoHistorico(
+                endToEndId,
+                original.getId(),
+                valorOriginal,
+                valorDevolvido,
+                saldoDevolvivel,
+                saldoDevolvivel.signum() < 0,
+                registros.getTotalElements(),
+                pagina,
+                tamanhoPagina,
+                devolucoes);
+    }
+
+    private PixDevolucaoHistorico.Devolucao historicoDevolucao(
+            PixDevolucao registro,
+            Transacao original,
+            Map<Long, Transacao> transacoes,
+            Map<Long, List<LancamentoContabil>> lancamentos) {
+        Long transacaoId = registro.getTransacaoDevolucaoId();
+        Boolean reconciliada = null;
+        if (PixDevolucao.CONCLUIDA.equals(registro.getStatus())) {
+            Transacao transacao = transacoes.get(transacaoId);
+            reconciliada = transacao != null
+                    && transacaoDevolucaoCorresponde(registro, original, transacao)
+                    && lancamentosDevolucaoConciliados(
+                            transacao,
+                            original,
+                            lancamentos.getOrDefault(transacaoId, List.of()));
+        }
+        return new PixDevolucaoHistorico.Devolucao(
+                registro.getRefundId(),
+                registro.getValor(),
+                registro.getMotivo(),
+                registro.getStatus(),
+                registro.getCriadoEm(),
+                transacaoId,
+                reconciliada);
+    }
+
+    private boolean transacaoDevolucaoCorresponde(
+            PixDevolucao registro,
+            Transacao original,
+            Transacao devolucao) {
+        return devolucao.getId() != null
+                && Objects.equals(registro.getTransacaoDevolucaoId(), devolucao.getId())
+                && TIPO_DEVOLUCAO.equals(devolucao.getTipo())
+                && "CONCLUIDA".equals(devolucao.getStatus())
+                && devolucao.getValor() != null
+                && devolucao.getValor().compareTo(registro.getValor()) == 0
+                && Objects.equals(
+                        original.getContaDestinoId(),
+                        devolucao.getContaOrigemId())
+                && Objects.equals(
+                        original.getContaOrigemId(),
+                        devolucao.getContaDestinoId());
+    }
+
+    private boolean lancamentosDevolucaoConciliados(
+            Transacao devolucao,
+            Transacao original,
+            List<LancamentoContabil> lancamentos) {
+        if (lancamentos.size() != 2) {
+            return false;
+        }
+        boolean debitoPagador = false;
+        boolean creditoRecebedor = false;
+        for (LancamentoContabil lancamento : lancamentos) {
+            if (!Objects.equals(devolucao.getId(), lancamento.getTransacaoId())
+                    || lancamento.getValor() == null
+                    || lancamento.getValor().compareTo(devolucao.getValor()) != 0
+                    || lancamento.getContaContabil() != null) {
+                return false;
+            }
+            if ("DEBITO".equals(lancamento.getLado())
+                    && Objects.equals(
+                            original.getContaDestinoId(),
+                            lancamento.getContaId())) {
+                debitoPagador = true;
+            } else if ("CREDITO".equals(lancamento.getLado())
+                    && Objects.equals(
+                            original.getContaOrigemId(),
+                            lancamento.getContaId())) {
+                creditoRecebedor = true;
+            }
+        }
+        return debitoPagador && creditoRecebedor;
     }
 
     private ValidatedRequest validarSolicitacao(
