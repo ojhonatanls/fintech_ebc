@@ -298,9 +298,15 @@ class ReconciliationCaseQueue:
         if not isinstance(report, BatchReport):
             raise TypeError("report must be a BatchReport")
         batch_id = self._required_text(report.batch_id, "batch_id")
+        reconciliation_id = report.reconciliation_id
+        if reconciliation_id is not None:
+            reconciliation_id = self._required_text(
+                reconciliation_id,
+                "reconciliation_id",
+            )
         alerts = self._analyzer.analyze(report)
         normalized = tuple(
-            self._normalize_alert(batch_id, alert)
+            self._normalize_alert(batch_id, alert, reconciliation_id)
             for alert in alerts
         )
         seen_ids = set()
@@ -815,6 +821,7 @@ class ReconciliationCaseQueue:
         self,
         batch_id: str,
         alert: ReconciliationAlert,
+        reconciliation_id: str | None,
     ) -> dict[str, object]:
         if not isinstance(alert, ReconciliationAlert):
             raise TypeError("analyzer must return ReconciliationAlert values")
@@ -825,6 +832,8 @@ class ReconciliationCaseQueue:
         if severity not in {"CRITICAL", "HIGH", "MEDIUM"}:
             raise ValueError("alert has an unsupported severity")
         expected_alert_id = f"{batch_id}:{transaction_id}:{code}"
+        if reconciliation_id is not None:
+            expected_alert_id += f":{reconciliation_id}"
         if alert_id != expected_alert_id or alert.batch_id != batch_id:
             raise ValueError("alert identity does not match its reconciliation report")
         if not isinstance(alert.variance, Decimal) or not alert.variance.is_finite():
