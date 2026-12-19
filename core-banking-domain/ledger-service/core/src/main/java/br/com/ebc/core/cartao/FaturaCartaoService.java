@@ -5,12 +5,16 @@ import br.com.ebc.core.cliente.ClienteRepository;
 import br.com.ebc.core.common.exception.BusinessException;
 import br.com.ebc.core.conta.Conta;
 import br.com.ebc.core.conta.ContaRepository;
+import br.com.ebc.core.ledger.LancamentoContabil;
+import br.com.ebc.core.ledger.LancamentoContabilRepository;
 import br.com.ebc.core.ledger.LancamentoContabilService;
 import br.com.ebc.core.ledger.OutboxEventService;
 import br.com.ebc.core.transacao.Transacao;
 import br.com.ebc.core.transacao.TransacaoRepository;
 import br.com.ebc.credit.fatura.FaturaService;
 import br.com.ebc.credit.fatura.InvoiceClosingCalculatorService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,12 +25,17 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class FaturaCartaoService {
 
     private static final String TIPO_COMPRA_CREDITO = "COMPRA_CARTAO_CREDITO";
+    private static final String TIPO_PAGAMENTO_FATURA_CARTAO = "PAGAMENTO_FATURA_CARTAO";
+    private static final String CONTA_PAGAMENTO_FATURA_CARTAO =
+            "PAGAMENTOS_FATURA_CARTAO_A_RECEBER";
     private static final String STATUS_TRANSACAO_CONCLUIDA = "CONCLUIDA";
 
     private final FaturaCartaoRepository faturaRepository;
@@ -37,6 +46,7 @@ public class FaturaCartaoService {
     private final TransacaoRepository transacaoRepository;
     private final FaturaService calculadoraFatura;
     private final LancamentoContabilService lancamentoContabilService;
+    private final LancamentoContabilRepository lancamentoRepository;
     private final OutboxEventService outboxEventService;
     private final InvoiceClosingCalculatorService calculadoraFechamento;
 
@@ -49,6 +59,7 @@ public class FaturaCartaoService {
             TransacaoRepository transacaoRepository,
             FaturaService calculadoraFatura,
             LancamentoContabilService lancamentoContabilService,
+            LancamentoContabilRepository lancamentoRepository,
             OutboxEventService outboxEventService,
             InvoiceClosingCalculatorService calculadoraFechamento) {
         this.faturaRepository = faturaRepository;
@@ -59,6 +70,7 @@ public class FaturaCartaoService {
         this.transacaoRepository = transacaoRepository;
         this.calculadoraFatura = calculadoraFatura;
         this.lancamentoContabilService = lancamentoContabilService;
+        this.lancamentoRepository = lancamentoRepository;
         this.outboxEventService = outboxEventService;
         this.calculadoraFechamento = calculadoraFechamento;
     }
@@ -173,17 +185,109 @@ public class FaturaCartaoService {
         transacao.setFaturaId(faturaId);
         transacao.setChaveIdempotencia(request.chaveIdempotencia());
         transacao.setValor(request.valor());
-        transacao.setTipo("PAGAMENTO_FATURA_CARTAO");
+        transacao.setTipo(TIPO_PAGAMENTO_FATURA_CARTAO);
         transacao.setStatus(STATUS_TRANSACAO_CONCLUIDA);
         transacao.setDescricao("Pagamento da fatura do cartao final " + cartao.getNumero().substring(
                 Math.max(0, cartao.getNumero().length() - 4)));
         transacao.setCriadoEm(processadoEm);
         Transacao salva = transacaoRepository.save(transacao);
         lancamentoContabilService.registrarMovimentoExterno(
-                salva, conta, request.valor(), "DEBITO", "PAGAMENTOS_FATURA_CARTAO_A_RECEBER");
+                salva, conta, request.valor(), "DEBITO", CONTA_PAGAMENTO_FATURA_CARTAO);
         outboxEventService.enfileirarTransacao("FATURA_CARTAO_PAGA", salva);
 
         return respostaPagamento(fatura, salva, false);
+    }
+
+    @Transactional(readOnly = true)
+    public FaturaCartaoPagamentoHistorico consultarPagamentos(
+            String email, UUID faturaId, int pagina, int tamanhoPagina) {
+        if (pagina < 0 || tamanhoPagina < 1 || tamanhoPagina > 100) {
+            throw new BusinessException("Paginacao de pagamentos invalida");
+        }
+        Cliente titular = localizarTitular(email);
+        FaturaCartao fatura = faturaRepository.findByFaturaId(faturaId)
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+        cartaoRepository.findByIdAndClienteId(fatura.getCartaoId(), titular.getId())
+                .orElseThrow(() -> new BusinessException("Fatura nao encontrada"));
+
+        Page<Transacao> transacoes = transacaoRepository
+                .findByFaturaIdAndTipoAndStatusOrderByCriadoEmDescIdDesc(
+                        faturaId,
+                        TIPO_PAGAMENTO_FATURA_CARTAO,
+                        STATUS_TRANSACAO_CONCLUIDA,
+                        PageRequest.of(pagina, tamanhoPagina));
+        List<Long> transacaoIds = transacoes.getContent().stream()
+                .map(Transacao::getId)
+                .toList();
+        List<LancamentoContabil> lancamentos = transacaoIds.isEmpty()
+                ? List.of()
+                : lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                        transacaoIds);
+        Map<Long, List<LancamentoContabil>> lancamentosPorTransacao =
+                lancamentos.stream().collect(Collectors.groupingBy(
+                        LancamentoContabil::getTransacaoId));
+        List<FaturaCartaoPagamentoHistorico.Pagamento> pagamentos =
+                transacoes.getContent().stream()
+                        .map(transacao -> new FaturaCartaoPagamentoHistorico.Pagamento(
+                                transacao.getId(),
+                                transacao.getValor(),
+                                transacao.getCriadoEm(),
+                                lancamentosConciliados(
+                                        transacao,
+                                        lancamentosPorTransacao.getOrDefault(
+                                                transacao.getId(),
+                                                List.of()))))
+                        .toList();
+        BigDecimal valorPagamentos = transacaoRepository.somarPagamentosFatura(
+                faturaId,
+                TIPO_PAGAMENTO_FATURA_CARTAO,
+                STATUS_TRANSACAO_CONCLUIDA);
+        if (valorPagamentos == null) {
+            valorPagamentos = BigDecimal.ZERO.setScale(2);
+        }
+
+        return new FaturaCartaoPagamentoHistorico(
+                faturaId,
+                fatura.getValorTotal(),
+                fatura.getValorPago(),
+                calculadoraFatura.calculateRemainingBalance(
+                        fatura.getValorTotal(),
+                        fatura.getValorPago()),
+                valorPagamentos,
+                valorPagamentos.compareTo(fatura.getValorPago()) == 0,
+                transacoes.getTotalElements(),
+                pagina,
+                tamanhoPagina,
+                pagamentos);
+    }
+
+    private boolean lancamentosConciliados(
+            Transacao transacao, List<LancamentoContabil> lancamentos) {
+        if (transacao.getId() == null
+                || transacao.getValor() == null
+                || transacao.getContaOrigemId() == null
+                || lancamentos.size() != 2) {
+            return false;
+        }
+        boolean debitoConta = false;
+        boolean creditoContabil = false;
+        for (LancamentoContabil lancamento : lancamentos) {
+            if (!transacao.getId().equals(lancamento.getTransacaoId())
+                    || lancamento.getValor() == null
+                    || lancamento.getValor().compareTo(transacao.getValor()) != 0) {
+                return false;
+            }
+            if ("DEBITO".equals(lancamento.getLado())
+                    && transacao.getContaOrigemId().equals(lancamento.getContaId())
+                    && lancamento.getContaContabil() == null) {
+                debitoConta = true;
+            } else if ("CREDITO".equals(lancamento.getLado())
+                    && lancamento.getContaId() == null
+                    && CONTA_PAGAMENTO_FATURA_CARTAO.equals(lancamento.getContaContabil())) {
+                creditoContabil = true;
+            }
+        }
+        return debitoConta && creditoContabil;
     }
 
     private FaturaCartaoDetalhe criarFatura(Cartao cartao, FaturaFechamentoRequest request) {
