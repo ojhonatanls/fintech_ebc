@@ -36,4 +36,13 @@ public class LedgerSettlementReconciliationController {
             @RequestHeader("X-Settlement-Signature") String signature) {
         return reconciliationService.get(batchId, reconciliationId, signature);
     }
+
+    @GetMapping("/{batchId}/reconciliations/submissions/{submissionId}")
+    public SettlementReconciliationResponse getBySubmissionId(
+            @PathVariable String batchId,
+            @PathVariable UUID submissionId,
+            @RequestHeader("X-Settlement-Signature") String signature) {
+        return reconciliationService.getBySubmissionId(
+                batchId, submissionId, signature);
+    }
 }
