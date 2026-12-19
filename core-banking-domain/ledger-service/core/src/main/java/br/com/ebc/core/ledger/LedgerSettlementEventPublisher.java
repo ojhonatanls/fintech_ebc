@@ -30,6 +30,8 @@ public class LedgerSettlementEventPublisher {
     public static final String SCHEMA_VERSION = "1.0";
     public static final String TRANSACTION_EVENT_TYPE = "LEDGER_SETTLEMENT_V1";
     public static final String BATCH_EVENT_TYPE = "LEDGER_SETTLEMENT_BATCH_V1";
+    public static final String RECONCILIATION_EVENT_TYPE =
+            "LEDGER_SETTLEMENT_RECONCILIATION_V1";
 
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     private static final Pattern BATCH_ID_PATTERN =
