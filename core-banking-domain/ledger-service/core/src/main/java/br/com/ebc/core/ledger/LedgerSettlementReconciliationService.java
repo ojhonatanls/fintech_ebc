@@ -4,8 +4,10 @@ import br.com.ebc.core.common.exception.BusinessException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -170,6 +172,34 @@ public class LedgerSettlementReconciliationService {
         List<LedgerSettlementReconciliationLine> lines =
                 lineRepository.findByReconciliationIdOrderByTransacaoIdAsc(
                         reconciliationId);
+        return response(batch, reconciliation, lines);
+    }
+
+    @Transactional(readOnly = true)
+    public SettlementReconciliationResponse getBySubmissionId(
+            String batchId,
+            UUID submissionId,
+            String signature) {
+        validarBatchId(batchId);
+        if (submissionId == null) {
+            throw new BusinessException("Identificador de submissao obrigatorio");
+        }
+        verifySignature(
+                "GET\n" + batchId + "\n" + submissionId,
+                signature);
+        LedgerSettlementBatch batch = batchRepository.findByBatchId(batchId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Lote de liquidacao nao encontrado"));
+        LedgerSettlementReconciliation reconciliation =
+                reconciliationRepository.findByBatchIdAndSubmissionId(
+                        batch.getId(), submissionId)
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Submissao de conciliacao do lote nao encontrada"));
+        List<LedgerSettlementReconciliationLine> lines =
+                lineRepository.findByReconciliationIdOrderByTransacaoIdAsc(
+                        reconciliation.getReconciliationId());
         return response(batch, reconciliation, lines);
     }
 
