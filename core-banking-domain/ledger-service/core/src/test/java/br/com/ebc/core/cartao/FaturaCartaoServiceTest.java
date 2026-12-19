@@ -146,6 +146,7 @@ class FaturaCartaoServiceTest {
         assertEquals(new BigDecimal("11.00"), detalhe.fatura().getJurosRotativo());
         assertEquals(new BigDecimal("121.00"), detalhe.fatura().getSaldoProximaFatura());
         assertEquals(new BigDecimal("121.00"), cartao.getSaldoDevedor());
+        assertEquals(FaturaCartao.STATUS_CONSOLIDADA, anterior.getStatus());
     }
 
     @Test
@@ -239,6 +240,23 @@ class FaturaCartaoServiceTest {
         assertThrows(BusinessException.class, () -> service.pagarFatura(
                 "cliente@ebc.com", faturaId,
                 new PagamentoFaturaRequest(new BigDecimal("30.00"), UUID.randomUUID())));
+    }
+
+    @Test
+    void naoPermitePagarNovamenteSaldoConsolidadoEmFaturaPosterior() {
+        UUID faturaId = UUID.randomUUID();
+        FaturaCartao fatura = fatura(faturaId, "100.00", "40.00");
+        fatura.setStatus(FaturaCartao.STATUS_CONSOLIDADA);
+        when(clienteRepository.findByEmailIgnoreCase("cliente@ebc.com")).thenReturn(List.of(titular()));
+        when(faturaRepository.findByFaturaIdForUpdate(faturaId)).thenReturn(Optional.of(fatura));
+        when(cartaoRepository.findByIdAndClienteIdForUpdate(31L, 7L)).thenReturn(Optional.of(cartao()));
+        when(transacaoRepository.findByChaveIdempotencia(any())).thenReturn(Optional.empty());
+
+        assertThrows(BusinessException.class, () -> service.pagarFatura(
+                "cliente@ebc.com", faturaId,
+                new PagamentoFaturaRequest(new BigDecimal("20.00"), UUID.randomUUID())));
+
+        verify(contaRepository, never()).findByIdForUpdate(any());
     }
 
     private Cliente titular() {
