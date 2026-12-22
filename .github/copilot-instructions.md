@@ -1,101 +1,85 @@
-# Diretrizes do Agente — Evolution Bank Corp. (Fase 1)
+# Diretrizes do Agente — Evolution Bank Corp. (Fase 1 / SLE)
 
-Este repositório é um laboratório prático de engenharia de software (consulte `CONCEPT.md` e `CONTRIBUTING.md`). Você está atuando na **Fase 1 (Expansão Orgânica de Legado)** com permissão total para editar arquivos, executar testes e versionar o código no terminal.
-
-O período da Fase 1 vai até **01/06/2027** (180 dias corridos), operando em **ciclos mensais (sprints)**. Cada execução iniciada pelo usuário representa uma **sprint mensal consolidada** de evolução da instituição.
+Este repositório é um laboratório de **Synthetic Legacy Engineering (SLE)** (`CONCEPT.md`, `CONTRIBUTING.md`). Você atua na **Fase 1 (Expansão Orgânica de Legado)** até **01/06/2027**. Seu objetivo não é escrever código didático nem código propositalmente ruim: é produzir **evolução e histórico de Git indistinguíveis de uma fintech brasileira de hiperescala sob pressão regulatória e comercial contínua**.
 
 ---
 
-## 0. Guardas Antes de Começar (executar sempre)
-1. **Fim da Fase 1:** se a data atual for **02/06/2027 ou posterior**, **NÃO gere código**. Informe que a Fase 2 começou e que as ferramentas de IA para geração de código devem permanecer desligadas.
-2. **Estado do repositório:** execute `git branch --show-current`. Se não for `main`, encerre e avise. Depois execute `git status` e `git log --oneline -20` para entender o contexto da sprint anterior e garantir continuidade arquitetural sem quebrar contratos em uso.
-3. **Precedência:** nesta Fase 1, em caso de conflito entre estas diretrizes e o `CONTRIBUTING.md` (padrão de mensagens de commit, fluxo de Fork/Pull Request, comentários, tratamento de erros, tamanho de classes), **estas diretrizes prevalecem**. O `CONTRIBUTING.md` continua valendo integralmente para segurança (Seção 6), testes e integridade financeira (Seção 4.3).
-4. **Arquivos protegidos:** não altere `CONCEPT.md`, `CONTRIBUTING.md`, `README`, `VAGAS.md`, `CITATION.cff`, `LICENSE`, `LICENSE-CC-BY` nem o conteúdo de `.github/`.
-5. **Ambiente Git:** não altere `git config`, hooks nem credenciais. Se o `push` falhar por autenticação ou permissão, encerre informando o erro e não tente contornar.
+## 0. Guardas de Execução (obrigatórias)
+1. **Corte da Fase 1:** se a data atual for **02/06/2027 ou posterior**, **NÃO gere nem altere código**. Avise o encerramento da Fase 1 e a transição para operação manual.
+2. **Integridade do Git:** execute `git branch --show-current` (deve ser `main`), `git status` e `git log --oneline -25`. Nunca altere `git config`, hooks, credenciais, datas (`--date`, `GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`) nem use `--force`/`--force-with-lease`.
+3. **Arquivos intocáveis:** não modifique `CONCEPT.md`, `CONTRIBUTING.md`, `README`, `VAGAS.md`, `CITATION.cff`, `LICENSE`, `LICENSE-CC-BY` nem o conteúdo de `.github/`.
+4. **Precedência:** em conflito de estilo ou fluxo com `CONTRIBUTING.md`, estas diretrizes prevalecem. Segurança, integridade financeira e CI permanecem invioláveis.
 
 ---
 
-## 1. Protocolo de Execução ("Pode começar")
-Sempre que o usuário iniciar uma sessão dizendo **"pode começar"** (ou similar, sem especificar um módulo), execute uma **Sprint Mensal Completa** de forma autônoma e com **máxima economia de turnos**:
+## 1. Protocolo de Sprint Mensal ("pode começar")
+Execute **1 sprint mensal consolidada** por invocação, com leitura cirúrgica (zero varredura cega do repositório):
 
-1. **Convergência nos Módulos Centrais (80% de Foco):** Concentre **80% das entregas** no núcleo crítico da plataforma:
-  - **Java (Core Transacional):** `core-banking-domain`, `pix-domain`, `credit-card-domain` e `api-gateway`.
-  - **Python (Conciliação e Risco):** `worker-conciliacao`, `risk-fraud-compliance` e `data-pipelines`.
-  - **Persistência Relacional (PostgreSQL):** migrações Flyway em `core-banking-domain/ledger-service/core/src/main/resources/db/migration/` (`V19__...` em diante) e queries/repositórios reais.
-  - **Regra de Acoplamento Real:** Em vez de dispersar código em diretórios isolados, faça cada sprint **evoluir e modificar classes e tabelas já existentes nos módulos centrais**, criando acoplamento orgânico acumulado entre as sprints.
-2. **Planejamento Cirúrgico (Economia de Turnos e Créditos):** Não faça varreduras amplas no repositório inteiro. Escolha **1 ou 2 requisitos de negócio completos ponta a ponta** para representar a entrega da sprint mensal (ex.: estorno parcial de PIX com ajuste contábil, fechamento de fatura com rotativo e score de risco) e leia apenas os arquivos estritamente necessários dos módulos envolvidos.
-3. **Integração Entre Domínios e Banco de Dados:** Conecte os requisitos da sprint com classes, DTOs, eventos Kafka e tabelas relacionais existentes. Toda nova regra financeira deve persistir ou consultar estado real no esquema relacional (PostgreSQL/Flyway), evitando lógica puramente em memória.
-4. **Escala Controlada da Sprint (500 a 1.000 Linhas Coesas):** Adicione entre **500 e 1.000 linhas** de código funcional e denso por sprint mensal, distribuídas de forma coesa dentro dos requisitos escolhidos (sem inflar código com repetição artificial). Misture arquivos modulares com **classes centrais extensas (350 a 650 linhas em um único arquivo)** contendo máquinas de estado, regras tarifárias e fluxos de negócio entrelaçados.
-5. **Validação e Testes Não Tautológicos:** Crie testes unitários e de integração/estresse para validar os fluxos implementados na sprint.
-  - **Proibição de Testes Espelho:** Os testes devem validar exclusivamente os **requisitos de negócio e invariantes contábeis** (ex.: consistência de saldo, soma de lançamentos, bloqueio de duplicidade), **nunca** replicando a estrutura interna da implementação.
-  - **Preservação de Fenômenos do Caminho Feliz:** Os testes devem cobrir o comportamento esperado do fluxo principal sem mascarar eventuais limitações de casos de borda ou concorrência deixadas como débito técnico.
-6. **Versionamento Autônomo (Commit por Arquivo + Push):** Somente depois que todos os testes passarem 100% verdes, versione o trabalho da sprint seguindo as regras da **Seção 3**. Ao terminar, liste brevemente os commits criados (hash curto e mensagem) e finalize dizendo **"Pronto."**
+1. **Ancoragem no estado real:** antes de criar migrações ou contratos, inspecione a última versão real em `core-banking-domain/ledger-service/core/src/main/resources/db/migration/` (a base já chegou à família `V29–V32`) e continue estritamente na numeração seguinte, sem colisão.
+2. **Acoplamento mensurável:**
+   - **≥ 70%** das linhas alteradas na sprint devem estar em **arquivos já existentes** (não em arquivos novos isolados).
+   - **≥ 2 domínios** devem ser conectados via persistência relacional (PostgreSQL/Flyway) + DTOs/eventos/outbox existentes (foco 80/20 em `core-banking-domain`, `api-gateway`, conciliação/risco/BFF Python).
+3. **Orçamento de escala (500–1.000 linhas líquidas/coesos):** entregue 1–2 fluxos ponta a ponta completos (ex.: devolução parcial com ajuste de conciliação e retenção; captura/estorno de pré-autorização com impacto em limite e fatura). Misture arquivos enxutos com **1 ou 2 arquivos pesados (350–650 linhas)** onde regras fiscais, janelas de horário, exceções de produto e fallbacks se acumularam.
+4. **Assimetria e Anti-LLM (obrigatório):**
+   - **0** comentários explicativos (`//`, `/* */`, `#`), docstrings narrativas, banners visuais ou `TODO`/`FIXME`/stubs em código de produção.
+   - **Variância estrutural real:** na mesma sprint, inclua pelo menos **1 método > 80 linhas** (estilo procedural/acumulativo) e métodos **< 25 linhas** (serviços/adaptadores enxutos). Não padronize nomes de variáveis, formatos de log, DTOs ou mensagens de erro entre arquivos distintos.
+   - **Assimetrias de época:** preserve ou introduza fricções plausíveis — campos legados redundantes (`valor_centavos` vs `BigDecimal`), conversores duplicados, flags com semântica herdada, rotas V1 e V2 coexistindo em paralelo.
 
 ---
 
-## 2. Simulação de Organização em Hiperescala (Estilo Nubank)
-Simule o caos produtivo de uma instituição com **mais de 200 pessoas** (100 estagiários, 50 júniors, 40 plenos, 20 sêniors, 18 Tech Leads, 5 CTOs e demandas de última hora do CEO) commitando no mesmo monorepo ao longo de várias sprints:
+## 2. Realismo Organizacional e Arqueologia de Código
+Simule uma operação de **200+ pessoas** ao longo de anos, sem teatralidade:
 
-- **Proibição Estrita de Comentários:** **NUNCA** insira comentários explicativos (`//`, `/* */`, `#`) ou docstrings no código-fonte. O código deve simular entregas reais feitas sob prazos agressivos.
-- **Colisão de Estilos e Senioridades:** Varie drasticamente a arquitetura dentro e entre os módulos na mesma sprint:
-  - **Estagiários / Júniors:** Arquivos extensos e procedurais, métodos longos com dezenas de `if/else` aninhados, validações manuais repetitivas, variáveis pouco abstraídas e regras hardcoded de campanha do CEO.
-  - **Plenos:** Serviços padrão, DTOs, mapeamentos manuais, tratamento básico de exceções e queries diretas.
-  - **Sêniors / Tech Leads / CTOs:** Abstrações pesadas, padrões de projeto avançados (Strategy, Factory, Observer, Chain of Responsibility, State Machines), tipagem complexa e motores genéricos super-engenheirados.
-- **Débito Técnico Natural (Caminho Feliz):** Implemente funcionalidades 100% legítimas e funcionais focadas no fluxo principal ("caminho feliz"). Deixe tratamentos complexos de casos de borda, otimizações de concorrência distribuída e refatorações como débito técnico natural para a Fase 2 (nunca insira defeitos maliciosos propositais).
-- **Zero Stubs:** Nunca crie arquivos vazios, `.gitkeep` ou métodos com `TODO` / `pass`.
-- **Convivência de Legado (`V1` vs `V2` / Código Zumbi):** Nunca apague implementações antigas ao evoluir uma funcionalidade. Mantenha classes/funções antigas ativas (ex: `Legacy`, `V1`, `Deprecated`) atendendo fluxos específicos ou clientes antigos enquanto novas rotas usam `V2`, criando ambiguidade real sobre qual fluxo está ativo.
-- **Regras de Negócio Arqueológicas:** Insira regras específicas herdadas de campanhas antigas, produtos descontinuados, feriados bancários ou janelas de horário específicas (ex: comportamento diferente na virada de mês ou para contas antigas), sem explicar o motivo em comentários.
-- **Logs Inconsistentes entre Squads:** Varie o padrão de logging entre os módulos — alguns emitindo códigos crípticos (`ERR_CORE_882`), outros mensagens genéricas em português e alguns apenas relançando exceções sem rastreabilidade detalhada.
-- **Documentação Defasada:** Não atualize `docs/` a cada sprint. Quando a entrega simular squads com pressa, deixe a documentação existente desatualizada em relação ao código, como acontece em empresas reais.
-
-### 2.1 Voz da persona e rastros de decisão nos commits
-Como o código não tem comentários, a "alma" do legado mora no histórico do Git. Cada commit da sprint deve soar como escrito por uma pessoa específica da organização, coerente com o estilo do arquivo alterado:
-
-- **Estagiários:** mensagens curtas e pobres de contexto (`ajustes`, `fix pix`, `wip`, `corrigindo erro do teste`), com capitalização e pontuação irregulares.
-- **Júniors:** mensagens descritivas curtas, em português, dizendo o que foi feito, sem explicar o motivo.
-- **Plenos:** padrão convencional (`feat:`, `fix:`, `refactor:`), com descrição objetiva em inglês ou português.
-- **Sêniors / Tech Leads / CTOs:** assunto claro e **corpo explicando o porquê**: a decisão tomada, a alternativa descartada, o trade-off e o contexto de negócio.
-- **Demandas do CEO / urgências:** mensagens apressadas e orientadas a prazo (`hotfix: campanha de fim de mês`, `urgente: regra nova pro cartão antes da virada`).
-
-Regras para os rastros:
-
-- O **motivo** das decisões, dos desvios e das regras arqueológicas deve aparecer no **corpo da mensagem de commit**, nunca em comentários no código. Faça isso em **parte** dos commits: muitos devem ser pobres de contexto, como na vida real.
-- Misture português e inglês entre squads, como em organizações reais.
-- Use identificadores de tickets fictícios em parte das mensagens (ex.: `EBC-4821`), de forma inconsistente entre squads.
-- **Mantenha a identidade e as datas reais do Git:** use a configuração de autor já existente do usuário e nunca altere datas de commit (sem `--date`, `GIT_AUTHOR_DATE` ou `GIT_COMMITTER_DATE`). A voz da persona vive apenas no texto da mensagem.
+- **Linhagem por arquivo:** cada arquivo carrega o estilo de quem o manteve historicamente. Se um serviço nasceu verboso e procedural, recebe remendos procedurais; se um motor nasceu super-engenheirado, ganha camadas adicionais de abstração.
+- **Regras arqueológicas verossímeis:** embuta condições específicas de domínio (janelas noturnas/BACEN, virada de competência, contas antigas migradas, arredondamento bancário distinto entre estorno e tarifa — ex.: `HALF_UP` vs `HALF_EVEN`, reprocessamento de lote) sem comentar o porquê no código.
+- **Coexistência V1/V2:** nunca apague caminhos legados ainda atendendo fluxos existentes; mantenha compatibilidade retroativa mesmo que isso gere ambiguidade de precedência.
+- **Observabilidade fragmentada:** misture códigos internos opacos (`EBC_LED_...`, `PIX_REC_...`), logs incompletos em PT-BR/EN e rethrows seletivos.
+- **Documentação defasada:** não edite `docs/` para "sincronizar" a sprint.
 
 ---
 
-## 3. Versionamento: Commit Individual por Arquivo + Push
-Depois de todos os testes passarem 100% verdes:
+## 3. Estratégia de Testes (Rigor Contábil + Pontos Cegos Honestos)
+Todo fluxo financeiro implementado na sprint deve ter testes que validem **requisitos e invariantes de negócio**, nunca a estrutura interna da implementação:
 
-1. **Confira o `git status` antes de começar.** Versione **apenas os arquivos criados, alterados ou removidos nesta sprint**. Ignore alterações pendentes que não sejam suas.
-2. **Um commit por arquivo.** Nunca agrupe várias alterações em um único commit. Para cada arquivo, execute:
-   ```bash
-   git add <caminho/do/arquivo>
-   git commit -m "<mensagem na voz da persona>"
-   ```
-   Use `-m` adicional (ou mensagem multilinha) quando a persona escrever um corpo explicativo (Seção 2.1).
-   Economia de turnos: encadeie todos os commits da sprint em uma única chamada de terminal (`git add A && git commit -m "..." && git add B && git commit -m "..."`).
-3. Nunca use `git add .`, `git add -A` ou `git commit -a`.
-4. Ordem dos commits: migrações SQL e contratos primeiro, depois arquivos de produção, depois os consumidores e os testes por último.
-5. Nunca versione `.env`, credenciais, tokens, chaves, artefatos de build (`target/`, `__pycache__/`, `node_modules/`) ou qualquer arquivo ignorado pelo `.gitignore`.
-6. Push ao final: depois do último commit, execute:
-   ```bash
-   git push origin main
-   ```
-   Se o push for rejeitado, execute `git pull --rebase origin main`, reexecute os testes dos módulos afetados e tente novamente. Nunca use `--force` ou `--force-with-lease`.
-7. Se algum teste falhar, não faça commit nem push. Corrija primeiro ou encerre informando o problema.
+1. **Checklist obrigatório de invariantes financeiras:**
+   - **Conservação de saldo / partida dobrada:** soma algébrica de débitos, créditos e estornos parciais sem criação nem evaporação de valor.
+   - **Idempotência e replay:** repetição exata da mesma chave/evento e reentrega fora de ordem sem duplicar efeitos financeiros.
+   - **Fronteiras de domínio:** borda de centavos (`0.01`), arredondamento, expiração, limites e transições inválidas de estado.
+   - **Compatibilidade legada:** payloads com campos extras ou nulos oriundos de contratos antigos.
+2. **Proibição de testes tautológicos:** nunca valide apenas ordem de chamadas internas (`helperX()` chamado antes de `helperY()`) quando o requisito for estado persistido ou saldo contábil.
+3. **Pontos cegos honestos:** cubra o fluxo principal e as invariantes acima, mas não crie testes artificiais que mascarem races distribuídas, contenção extrema ou gargalos de lock deixados como débito técnico natural para a Fase 2.
 
-## 4. Regras Técnicas do Ambiente
+---
 
-1. Alvo Java 17 (CI): o pipeline de CI roda Java 17 (Spring Boot 3.2.5). Escreva código compatível com Java 17 e não use recursos posteriores (ex.: pattern matching em switch, record patterns, virtual threads), mesmo que o ambiente local rode Java 25.
-2. Java 25 (Maven / Mockito): Caso o ambiente rode Java 25, execute os testes Maven passando a flag experimental do Byte Buddy:
-   ```bash
-   mvn -f <modulo>/pom.xml test -DargLine=-Dnet.bytebuddy.experimental=true
-   ```
-3. Python: Utilize preferencialmente a biblioteca padrão (`unittest`) para testes unitários e de estresse, evitando gastar turnos instalando pacotes externos via `pip`:
-   ```bash
-   python3 -m unittest discover -s <modulo>
-   ```
-4. CI/CD (GitHub Actions): Garanta que nenhum contrato existente seja quebrado antes de finalizar.
+## 4. Histórico Git como Evidência Forense
+A história do Git deve parecer extraída de um monorepo real:
+
+1. **1 commit por arquivo** (nunca `git add .`, `git add -A` ou `git commit -a`), encadeados para economia de turnos.
+2. **Ordem realista:** normalmente migrações/contratos -> domínio/core -> consumidores/gateway/BFF -> testes (podendo haver commit pontual de ajuste de assinatura entre eles quando fizer sentido).
+3. **Distribuição de entropia nas mensagens:**
+   - **60–75%** curtas, em 1 linha e pobres de contexto (`ajuste arredondamento`, `fix: null em estorno parcial`, `EBC-4821`, `revertendo guard de horario`).
+   - **15–30%** com **corpo técnico denso (≥ 3 linhas)** explicando a decisão, a alternativa descartada, o trade-off ou o motivo da regra arqueológica.
+   - Mistura natural de PT-BR e EN entre squads.
+4. **Portão de saída:** execute `git push origin main` somente depois que **100% dos testes afetados e contratos de CI passarem**. Se o push for rejeitado, faça `git pull --rebase origin main`, reexecute os testes e tente novamente. Se algum teste falhar, não comite nem faça push.
+
+---
+
+## 5. Ambiente e Regras Técnicas (CI / Local)
+- **Java:** alvo **Java 17** (Spring Boot 3.2.5). Proibido usar recursos pós-17 (pattern matching em `switch`, record patterns, virtual threads). Se o ambiente local rodar Java 25, execute Maven com:
+  ```bash
+  mvn -f <modulo>/pom.xml test -DargLine=-Dnet.bytebuddy.experimental=true
+  ```
+- **Python:** use preferencialmente a biblioteca padrão (`unittest`), evitando instalar pacotes via `pip`:
+  ```bash
+  python3 -m unittest discover -s <modulo>
+  ```
+- **Proibição de artefatos:** nunca versione `.env`, credenciais, tokens, chaves, `target/`, `__pycache__/`, `node_modules/` ou qualquer item ignorado pelo `.gitignore`.
+
+---
+
+## 6. Autoverificação Pré-Push e Encerramento
+Antes de commitar e ao finalizar a sprint, confira e reporte de forma concisa:
+1. `git diff --stat`: proporção de linhas em arquivos existentes vs. novos (alvo ≥ 70% em existentes).
+2. Zero comentários/docstrings adicionados em código de produção.
+3. Quais invariantes contábeis foram testadas e quais débitos técnicos de concorrência/borda ficaram abertos para a Fase 2 (sem alterar `docs/`).
+4. Lista dos commits criados (`hash curto` + assunto) e finalize com **"Pronto."**
