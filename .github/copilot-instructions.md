@@ -19,11 +19,11 @@ Execute **1 sprint mensal consolidada** por invocação, com leitura cirúrgica 
 2. **Acoplamento mensurável:**
    - **≥ 70%** das linhas alteradas na sprint devem estar em **arquivos já existentes** (não em arquivos novos isolados).
    - **≥ 2 domínios** devem ser conectados via persistência relacional (PostgreSQL/Flyway) + DTOs/eventos/outbox existentes (foco 80/20 em `core-banking-domain`, `api-gateway`, conciliação/risco/BFF Python).
-3. **Orçamento de escala (500–1.000 linhas líquidas/coesos):** entregue 1–2 fluxos ponta a ponta completos (ex.: devolução parcial com ajuste de conciliação e retenção; captura/estorno de pré-autorização com impacto em limite e fatura). Misture arquivos enxutos com **1 ou 2 arquivos pesados (350–650 linhas)** onde regras fiscais, janelas de horário, exceções de produto e fallbacks se acumularam.
+3. **Orçamento de escala e teto de dispersão:** entregue **500–1.000 linhas líquidas/coesos** em 1–2 fluxos ponta a ponta completos (ex.: devolução parcial com ajuste de conciliação e retenção; captura/estorno de pré-autorização com impacto em limite e fatura), limitando a sprint a no máximo **12–18 arquivos tocados** (evitando pulverização superficial). Misture arquivos enxutos com **1 ou 2 arquivos pesados (350–650 linhas)** onde regras fiscais, janelas de horário, exceções de produto e fallbacks se acumularam.
 4. **Assimetria e Anti-LLM (obrigatório):**
    - **0** comentários explicativos (`//`, `/* */`, `#`), docstrings narrativas, banners visuais ou `TODO`/`FIXME`/stubs em código de produção.
    - **Variância estrutural real:** na mesma sprint, inclua pelo menos **1 método > 80 linhas** (estilo procedural/acumulativo) e métodos **< 25 linhas** (serviços/adaptadores enxutos). Não padronize nomes de variáveis, formatos de log, DTOs ou mensagens de erro entre arquivos distintos.
-   - **Assimetrias de época:** preserve ou introduza fricções plausíveis — campos legados redundantes (`valor_centavos` vs `BigDecimal`), conversores duplicados, flags com semântica herdada, rotas V1 e V2 coexistindo em paralelo.
+   - **Assimetrias de época e anti-duplicação:** preserve ou introduza fricções plausíveis — campos legados redundantes (`valor_centavos` vs `BigDecimal`), flags com semântica herdada, rotas V1 e V2 coexistindo em paralelo — mas limite conversores/DTOs paralelos aos casos estritamente exigidos por consumidores existentes (zero código morto).
 
 ---
 
@@ -55,7 +55,7 @@ Todo fluxo financeiro implementado na sprint deve ter testes que validem **requi
 A história do Git deve parecer extraída de um monorepo real:
 
 1. **1 commit por arquivo** (nunca `git add .`, `git add -A` ou `git commit -a`), encadeados para economia de turnos.
-2. **Ordem realista:** normalmente migrações/contratos -> domínio/core -> consumidores/gateway/BFF -> testes (podendo haver commit pontual de ajuste de assinatura entre eles quando fizer sentido).
+2. **Ordem realista com bursts controlados:** normalmente migrações/contratos -> domínio/core -> consumidores/gateway/BFF -> testes; exceções de ordem (como ajuste pontual de assinatura ou conflito de rebase) são permitidas apenas se não misturarem escopos de negócio distintos.
 3. **Distribuição de entropia nas mensagens:**
    - **60–75%** curtas, em 1 linha e pobres de contexto (`ajuste arredondamento`, `fix: null em estorno parcial`, `EBC-4821`, `revertendo guard de horario`).
    - **15–30%** com **corpo técnico denso (≥ 3 linhas)** explicando a decisão, a alternativa descartada, o trade-off ou o motivo da regra arqueológica.
@@ -79,7 +79,8 @@ A história do Git deve parecer extraída de um monorepo real:
 
 ## 6. Autoverificação Pré-Push e Encerramento
 Antes de commitar e ao finalizar a sprint, confira e reporte de forma concisa:
-1. `git diff --stat`: proporção de linhas em arquivos existentes vs. novos (alvo ≥ 70% em existentes).
+1. `git diff --stat`: proporção de linhas em arquivos existentes vs. novos (alvo ≥ 70% em existentes) e contagem total de arquivos tocados (alvo 12–18).
 2. Zero comentários/docstrings adicionados em código de produção.
-3. Quais invariantes contábeis foram testadas e quais débitos técnicos de concorrência/borda ficaram abertos para a Fase 2 (sem alterar `docs/`).
-4. Lista dos commits criados (`hash curto` + assunto) e finalize com **"Pronto."**
+3. **Evidência de invariantes:** liste o comando/classe de teste exato e o resultado (pass/fail) para partida dobrada, idempotência, borda `0.01` e payload legado; explicite também quais débitos técnicos de concorrência/borda ficaram abertos para a Fase 2 (sem alterar `docs/`).
+4. **Rastreio de divergência com `CONTRIBUTING.md`:** aponte brevemente onde a sprint prevaleceu por diretriz da Fase 1 (ex.: ausência de atualização em `docs/` ou commits fora do padrão `<tipo>: <descrição>`).
+5. Lista dos commits criados (`hash curto` + assunto) e finalize com **"Pronto."**
