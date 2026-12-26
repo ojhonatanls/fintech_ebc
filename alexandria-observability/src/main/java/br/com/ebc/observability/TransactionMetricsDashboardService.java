@@ -37,7 +37,12 @@ public class TransactionMetricsDashboardService {
         Map<String, BigDecimal> values = Map.of(
                 "transactionTps", snapshot.transactionsPerSecond(),
                 "ledgerLatencyMillis", snapshot.averageLedgerLatencyMillis(),
-                "spiErrorRatePercentage", snapshot.spiErrorRatePercentage());
+                "spiErrorRatePercentage", snapshot.spiErrorRatePercentage(),
+                "pixMedRefundReconciliationCount",
+                BigDecimal.valueOf(snapshot.pixMedRefundReconciliationCount()),
+                "pixMedRefundDivergenceCount",
+                BigDecimal.valueOf(snapshot.pixMedRefundDivergenceCount()),
+                "pixMedRefundAbsoluteVariance", snapshot.pixMedRefundAbsoluteVariance());
         return screenRenderer.renderDashboardScreen(dashboard, values);
     }
 }
