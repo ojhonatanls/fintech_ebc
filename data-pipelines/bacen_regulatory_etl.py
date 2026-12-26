@@ -2,6 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
 import csv
 import hashlib
 import hmac
@@ -17,6 +18,14 @@ _MAXIMUM_SETTLEMENT_BATCH_SIZE = 50_000
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}\Z")
 _BATCH_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_PIX_MED_EVENT_TYPE = "PIX_MED_REFUND_STATUS_V1"
+_BRAZIL_ZONE = ZoneInfo("America/Sao_Paulo")
+_REFUND_TRANSITIONS = {
+    "ACCEPTED": {"PROCESSING", "REJECTED", "COMPLETED"},
+    "PROCESSING": {"REJECTED", "COMPLETED"},
+    "REJECTED": set(),
+    "COMPLETED": set(),
+}
 
 
 @dataclass(frozen=True)
@@ -35,6 +44,7 @@ class RailAggregate:
     settled_count: int
     settled_volume: Decimal
     reversed_volume: Decimal
+    reversed_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -48,6 +58,7 @@ class BacenReport:
     reversed_volume: Decimal
     rails: tuple[RailAggregate, ...]
     source_digest: str
+    reversed_count: int = 0
 
     def as_dict(self) -> dict[str, object]:
         payload = {
@@ -59,6 +70,7 @@ class BacenReport:
             "settledCount": self.settled_count,
             "settledVolume": format(self.settled_volume, ".2f"),
             "reversedVolume": format(self.reversed_volume, ".2f"),
+            "reversedCount": self.reversed_count,
             "sourceDigest": self.source_digest,
             "rails": [
                 {
@@ -67,6 +79,7 @@ class BacenReport:
                     "settledCount": aggregate.settled_count,
                     "settledVolume": format(aggregate.settled_volume, ".2f"),
                     "reversedVolume": format(aggregate.reversed_volume, ".2f"),
+                    "reversedCount": aggregate.reversed_count,
                 }
                 for aggregate in self.rails
             ],
@@ -97,6 +110,7 @@ class BacenReport:
             "settled_count",
             "settled_volume",
             "reversed_volume",
+            "reversed_count",
             "source_digest",
             "report_digest",
         ))
@@ -109,6 +123,7 @@ class BacenReport:
                 rail.settled_count,
                 format(rail.settled_volume, ".2f"),
                 format(rail.reversed_volume, ".2f"),
+                rail.reversed_count,
                 self.source_digest,
                 report_digest,
             ))
@@ -129,24 +144,79 @@ class BacenRegulatoryETL:
             raise ValueError("settlement_events are required")
 
         source_rows = []
+        refund_events = defaultdict(list)
         for row_number, raw_event in enumerate(settlement_events, start=1):
             event = self._event_mapping(raw_event, row_number)
-            self._validate_event_envelope(event, reference_date, row_number)
             event_type = event.get("eventType")
             if event_type == "LEDGER_SETTLEMENT_V1":
+                self._validate_event_envelope(event, reference_date, row_number)
                 source_rows.append(self._decode_settlement_event(
                     event, reference_date, row_number
                 ))
             elif event_type == "LEDGER_SETTLEMENT_BATCH_V1":
+                self._validate_event_envelope(event, reference_date, row_number)
                 source_rows.extend(
                     self._decode_settlement_batch(
                         event, reference_date, row_number
                     )
                 )
+            elif event_type == _PIX_MED_EVENT_TYPE:
+                self._validate_event_envelope(event, reference_date, row_number)
+                refund = self._decode_med_refund_event(
+                    event, row_number
+                )
+                prior_events = refund_events[refund["transaction_id"]]
+                if any(
+                    prior["source_digest"] == refund["source_digest"]
+                    for prior in prior_events
+                ):
+                    continue
+                if any(
+                    not self._same_refund_identity(prior, refund)
+                    for prior in prior_events
+                ):
+                    raise ValueError(
+                        f"MED refund event {row_number} changes refund identity"
+                    )
+                if any(
+                    prior["occurred_at"] == refund["occurred_at"]
+                    for prior in prior_events
+                ):
+                    raise ValueError(
+                        f"MED refund event {row_number} conflicts at the same instant"
+                    )
+                prior_events.append(refund)
             else:
                 raise ValueError(
                     f"settlement event {row_number} has an unsupported event type"
                 )
+
+        for refund_history in refund_events.values():
+            prior_status = None
+            latest = None
+            for refund in sorted(
+                refund_history,
+                key=lambda item: item["occurred_at"],
+            ):
+                if prior_status is not None and refund["status"] != prior_status:
+                    if refund["status"] not in _REFUND_TRANSITIONS[prior_status]:
+                        raise ValueError(
+                            "MED refund status history is not monotonic"
+                        )
+                prior_status = refund["status"]
+                latest = refund
+            if (
+                latest is not None
+                and latest["status"] == "COMPLETED"
+                and latest["business_date"] == reference_date
+            ):
+                source_rows.append({
+                    "transaction_id": latest["transaction_id"],
+                    "occurred_at": latest["occurred_at"],
+                    "rail": "PIX",
+                    "amount": latest["amount"],
+                    "status": "REVERSED",
+                })
 
         return self.build_report(
             institution_code,
@@ -176,6 +246,7 @@ class BacenRegulatoryETL:
         settled_count = sum(item.settled_count for item in aggregates)
         settled_volume = sum((item.settled_volume for item in aggregates), Decimal("0.00"))
         reversed_volume = sum((item.reversed_volume for item in aggregates), Decimal("0.00"))
+        reversed_count = sum(item.reversed_count for item in aggregates)
         return BacenReport(
             institution,
             reference_date,
@@ -186,6 +257,7 @@ class BacenRegulatoryETL:
             reversed_volume,
             aggregates,
             source_digest,
+            reversed_count,
         )
 
     def _event_mapping(
@@ -219,11 +291,15 @@ class BacenRegulatoryETL:
         if event.get("eventType") not in {
             "LEDGER_SETTLEMENT_V1",
             "LEDGER_SETTLEMENT_BATCH_V1",
+            _PIX_MED_EVENT_TYPE,
         }:
             raise ValueError(
                 f"settlement event {row_number} has an unsupported event type"
             )
-        if event.get("reference_date") != reference_date.isoformat():
+        if (
+            event.get("eventType") != _PIX_MED_EVENT_TYPE
+            and event.get("reference_date") != reference_date.isoformat()
+        ):
             raise ValueError(
                 f"settlement event {row_number} has a different reference date"
             )
@@ -243,6 +319,126 @@ class BacenRegulatoryETL:
             f"settlement event {row_number}",
         )
         return transaction
+
+    def _decode_med_refund_event(
+        self,
+        event: Mapping[str, object],
+        row_number: int,
+    ) -> dict[str, object]:
+        if event.get("schemaVersion") != "1.0":
+            raise ValueError(
+                f"MED refund event {row_number} has an unsupported schema version"
+            )
+        notification_id = event.get("notificationId")
+        recipient_id = event.get("recipientId")
+        channels = event.get("channels")
+        priority = event.get("priority")
+        source_digest = event.get("sourceDigest")
+        payload = event.get("payload")
+        if (
+            not isinstance(notification_id, str)
+            or not isinstance(recipient_id, str)
+            or not recipient_id.strip()
+            or not isinstance(channels, list)
+            or any(not isinstance(channel, str) or not channel for channel in channels)
+            or not isinstance(priority, str)
+            or not isinstance(payload, Mapping)
+        ):
+            raise ValueError(f"MED refund event {row_number} has an invalid envelope")
+
+        refund_id = payload.get("refundId")
+        transaction_id = payload.get("transactionId")
+        amount_value = payload.get("amount")
+        status = payload.get("status")
+        reason = payload.get("reason")
+        protocol = payload.get("protocol")
+        processed_at_value = payload.get("processedAt")
+        if (
+            not isinstance(refund_id, str)
+            or not refund_id.strip()
+            or notification_id != f"pix-med-refund:{refund_id}"
+            or not isinstance(transaction_id, str)
+            or not transaction_id.strip()
+            or not isinstance(amount_value, str)
+            or status not in {"ACCEPTED", "PROCESSING", "REJECTED", "COMPLETED"}
+            or reason not in {"FRAUD", "OPERATIONAL_FAILURE"}
+            or (protocol is not None and not isinstance(protocol, str))
+            or not isinstance(processed_at_value, str)
+        ):
+            raise ValueError(f"MED refund event {row_number} has an invalid payload")
+
+        amount = self._amount(amount_value, row_number)
+        if format(amount, ".2f") != amount_value:
+            raise ValueError(
+                f"MED refund event {row_number} amount is not canonical"
+            )
+        try:
+            occurred_at = datetime.fromisoformat(
+                processed_at_value.replace("Z", "+00:00")
+            )
+        except ValueError:
+            raise ValueError(
+                f"MED refund event {row_number} has an invalid timestamp"
+            ) from None
+        if occurred_at.tzinfo is None:
+            raise ValueError(
+                f"MED refund event {row_number} timestamp must include a timezone"
+            )
+        if payload.get("event") != "PIX_MED_REFUND_STATUS":
+            raise ValueError(
+                f"MED refund event {row_number} has an unsupported payload event"
+            )
+        business_date = occurred_at.astimezone(_BRAZIL_ZONE).date()
+        values = (
+            event["schemaVersion"],
+            event["eventType"],
+            notification_id,
+            recipient_id,
+            ",".join(channels),
+            priority,
+            payload.get("event"),
+            transaction_id,
+            refund_id,
+            amount_value,
+            status,
+            reason,
+            "" if protocol is None else protocol,
+            processed_at_value,
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in values
+        )
+        self._verify_settlement_digest(
+            source_digest,
+            canonical,
+            f"MED refund event {row_number}",
+        )
+        return {
+            "transaction_id": refund_id.strip(),
+            "original_transaction_id": transaction_id.strip(),
+            "amount": amount,
+            "status": status,
+            "reason": reason,
+            "recipient_id": recipient_id.strip(),
+            "source_digest": source_digest,
+            "occurred_at": occurred_at,
+            "business_date": business_date,
+        }
+
+    def _same_refund_identity(
+        self,
+        first: Mapping[str, object],
+        second: Mapping[str, object],
+    ) -> bool:
+        return (
+            first["transaction_id"] == second["transaction_id"]
+            and first["original_transaction_id"]
+            == second["original_transaction_id"]
+            and first["amount"] == second["amount"]
+            and first["reason"] == second["reason"]
+            and first["recipient_id"] == second["recipient_id"]
+        )
 
     def _decode_settlement_batch(
         self,
@@ -469,7 +665,7 @@ class BacenRegulatoryETL:
                 raise ValueError(f"duplicate transaction_id at source row {row_number}")
             seen_ids.add(transaction_id)
             occurred_at = self._parse_timestamp(row.get("occurred_at"), row_number)
-            if occurred_at.date() != reference_date:
+            if occurred_at.astimezone(_BRAZIL_ZONE).date() != reference_date:
                 raise ValueError(f"source row {row_number} is outside the reference date")
             rail = self._required_text(row.get("rail"), "rail").upper()
             if rail not in _SUPPORTED_RAILS:
@@ -499,6 +695,7 @@ class BacenRegulatoryETL:
             "settled_count": 0,
             "settled_volume": Decimal("0.00"),
             "reversed_volume": Decimal("0.00"),
+            "reversed_count": 0,
         })
         for record in records:
             rail = totals[record.rail]
@@ -507,6 +704,7 @@ class BacenRegulatoryETL:
                 rail["settled_count"] += 1
                 rail["settled_volume"] += record.amount
             elif record.status == "REVERSED":
+                rail["reversed_count"] += 1
                 rail["reversed_volume"] += record.amount
         return tuple(
             RailAggregate(
@@ -515,6 +713,7 @@ class BacenRegulatoryETL:
                 values["settled_count"],
                 values["settled_volume"].quantize(_CENT),
                 values["reversed_volume"].quantize(_CENT),
+                values["reversed_count"],
             )
             for rail, values in sorted(totals.items())
         )
