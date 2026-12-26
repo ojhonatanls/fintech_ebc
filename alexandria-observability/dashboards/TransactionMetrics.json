@@ -32,6 +32,26 @@
       "thresholdMode": "ABOVE",
       "warningThreshold": 0.05,
       "criticalThreshold": 0.1
+    },
+    {
+      "id": "pix-med-refund-divergences",
+      "title": "Divergências de Devolução PIX MED",
+      "type": "metric",
+      "metric": "pixMedRefundDivergenceCount",
+      "unit": "casos",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 0,
+      "criticalThreshold": 1
+    },
+    {
+      "id": "pix-med-refund-variance",
+      "title": "Variância Absoluta de Devolução PIX MED",
+      "type": "metric",
+      "metric": "pixMedRefundAbsoluteVariance",
+      "unit": "BRL",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 1.00,
+      "criticalThreshold": 100.00
     }
   ]
 }
