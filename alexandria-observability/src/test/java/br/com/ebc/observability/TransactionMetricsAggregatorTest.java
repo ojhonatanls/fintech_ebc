@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -113,5 +114,38 @@ class TransactionMetricsAggregatorTest {
 
         assertEquals(50_000, snapshot.transactionCount());
         assertEquals(new BigDecimal("833.333"), snapshot.transactionsPerSecond());
+    }
+
+    @Test
+    void aggregatesPixMedVarianceOncePerReconciliationWithinTheRollingWindow() {
+        TransactionMetricsAggregator aggregator =
+                new TransactionMetricsAggregator(Duration.ofMinutes(1));
+        UUID reconciliationId = UUID.fromString(
+                "88396266-ec83-41e2-9952-27410e0f3006");
+        aggregator.recordPixMedRefundReconciliation(
+                reconciliationId,
+                new BigDecimal("0.02"),
+                new BigDecimal("0.01"),
+                WINDOW_END);
+        aggregator.recordPixMedRefundReconciliation(
+                reconciliationId,
+                new BigDecimal("0.02"),
+                new BigDecimal("0.01"),
+                WINDOW_END);
+
+        TransactionMetricsSnapshot snapshot = aggregator.snapshot(WINDOW_END);
+
+        assertAll(
+                () -> assertEquals(1, snapshot.pixMedRefundReconciliationCount()),
+                () -> assertEquals(1, snapshot.pixMedRefundDivergenceCount()),
+                () -> assertEquals(
+                        new BigDecimal("0.01"),
+                        snapshot.pixMedRefundAbsoluteVariance()));
+        assertThrows(IllegalArgumentException.class,
+                () -> aggregator.recordPixMedRefundReconciliation(
+                        reconciliationId,
+                        new BigDecimal("0.03"),
+                        new BigDecimal("0.01"),
+                        WINDOW_END));
     }
 }
