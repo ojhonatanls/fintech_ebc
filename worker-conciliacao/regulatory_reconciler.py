@@ -6,7 +6,8 @@ import hashlib
 import hmac
 import json
 import re
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Protocol
+from zoneinfo import ZoneInfo
 
 
 _CENT = Decimal("0.01")
@@ -16,6 +17,37 @@ _MAXIMUM_BATCH_SIZE = 50_000
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}\Z")
 _BATCH_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
+_PIX_MED_EVENT_TYPE = "PIX_MED_REFUND_STATUS_V1"
+_BRAZIL_ZONE = ZoneInfo("America/Sao_Paulo")
+_MAXIMUM_MED_REFUND_EVENTS = 50_000
+_REFUND_TRANSITIONS = {
+    "ACCEPTED": {"PROCESSING", "REJECTED", "COMPLETED"},
+    "PROCESSING": {"REJECTED", "COMPLETED"},
+    "REJECTED": set(),
+    "COMPLETED": set(),
+}
+
+
+class PixMedLedgerClient(Protocol):
+    def submit_pix_med_refund_reconciliation(
+        self,
+        reference_date: str,
+        submission_id: str,
+        expected_count: int | None,
+        observed_count: int,
+        expected_volume: Decimal,
+        observed_volume: Decimal,
+        source_digest: str,
+    ) -> Mapping[str, object]:
+        ...
+
+
+class PixMedReviewQueue(Protocol):
+    def enqueue_pix_med_reconciliation(
+        self,
+        reconciliation: Mapping[str, object],
+    ) -> object:
+        ...
 
 
 @dataclass(frozen=True)
@@ -39,6 +71,10 @@ class RegulatoryReconciliationReport:
     expected_volume: Decimal
     observed_volume: Decimal
     findings: tuple[RegulatoryFinding, ...]
+    expected_refund_count: int | None = None
+    observed_refund_count: int = 0
+    expected_refund_volume: Decimal = _ZERO
+    observed_refund_volume: Decimal = _ZERO
 
     @property
     def is_reconciled(self) -> bool:
@@ -50,6 +86,7 @@ class BacenReportReconciler:
         self,
         regulatory_report: Mapping[str, object],
         settled_transactions: Iterable[Mapping[str, object]],
+        refund_events: Iterable[Mapping[str, object]] = (),
     ) -> RegulatoryReconciliationReport:
         if not isinstance(regulatory_report, Mapping):
             raise TypeError("regulatory_report must be a mapping")
@@ -104,6 +141,19 @@ class BacenReportReconciler:
 
         expected = self._expected_by_rail(regulatory_report)
         observed = self._observed_by_rail(settled_transactions)
+        expected_refund_count_value = regulatory_report.get("reversedCount")
+        expected_refund_count = (
+            None
+            if expected_refund_count_value is None
+            else self._integer(expected_refund_count_value, "reversedCount")
+        )
+        expected_refund_volume = self._money(
+            regulatory_report.get("reversedVolume"),
+            "reversedVolume",
+        )
+        observed_refund_count, observed_refund_volume = self._observed_refunds(
+            refund_events
+        )
         expected_count = self._integer(regulatory_report.get("settledCount"), "settledCount")
         expected_volume = self._money(regulatory_report.get("settledVolume"), "settledVolume")
         reported_count = self._integer(regulatory_report.get("transactionCount"), "transactionCount")
@@ -112,6 +162,7 @@ class BacenReportReconciler:
         rail_settled_count = sum(values[1] for values in expected.values())
         rail_settled_volume = sum((values[2] for values in expected.values()), _ZERO)
         rail_reversed_volume = sum((values[3] for values in expected.values()), _ZERO)
+        rail_reversed_counts = [values[4] for values in expected.values()]
         if reported_count != rail_transaction_count:
             raise ValueError("regulatory report transaction count does not match its rails")
         if expected_count != rail_settled_count or expected_count > reported_count:
@@ -120,10 +171,18 @@ class BacenReportReconciler:
             raise ValueError("regulatory report settled volume does not match its rails")
         if reported_volume != rail_reversed_volume:
             raise ValueError("regulatory report reversed volume does not match its rails")
+        if (
+            expected_refund_count is not None
+            and all(count is not None for count in rail_reversed_counts)
+            and expected_refund_count != sum(rail_reversed_counts)
+        ):
+            raise ValueError(
+                "regulatory report reversed count does not match its rails"
+            )
 
         findings = []
         for rail in sorted(set(expected) | set(observed)):
-            expected_values = expected.get(rail, (0, 0, _ZERO, _ZERO))
+            expected_values = expected.get(rail, (0, 0, _ZERO, _ZERO, None))
             observed_count_for_rail, observed_volume_for_rail = observed.get(
                 rail, (0, _ZERO)
             )
@@ -150,6 +209,30 @@ class BacenReportReconciler:
                     (expected_volume_for_rail - observed_volume_for_rail).quantize(_CENT),
                 ))
 
+        if (
+            expected_refund_count is not None
+            and expected_refund_count != observed_refund_count
+        ):
+            findings.append(RegulatoryFinding(
+                "PIX",
+                "PIX_MED_REFUND_COUNT_MISMATCH",
+                expected_refund_count,
+                observed_refund_count,
+                expected_refund_volume,
+                observed_refund_volume,
+                (expected_refund_volume - observed_refund_volume).quantize(_CENT),
+            ))
+        if expected_refund_volume != observed_refund_volume:
+            findings.append(RegulatoryFinding(
+                "PIX",
+                "PIX_MED_REFUND_VOLUME_MISMATCH",
+                expected_refund_count or 0,
+                observed_refund_count,
+                expected_refund_volume,
+                observed_refund_volume,
+                (expected_refund_volume - observed_refund_volume).quantize(_CENT),
+            ))
+
         observed_count = sum(values[0] for values in observed.values())
         observed_volume = sum((values[1] for values in observed.values()), _ZERO)
         return RegulatoryReconciliationReport(
@@ -161,6 +244,10 @@ class BacenReportReconciler:
             expected_volume,
             observed_volume.quantize(_CENT),
             tuple(findings),
+            expected_refund_count,
+            observed_refund_count,
+            expected_refund_volume,
+            observed_refund_volume,
         )
 
     def reconcile_events(
@@ -183,6 +270,8 @@ class BacenReportReconciler:
             raise ValueError("regulatory report has an invalid reference date")
 
         transactions = []
+        refund_history = defaultdict(list)
+        refund_event_count = 0
         for row_number, raw_event in enumerate(settlement_events, start=1):
             event = self._event_mapping(raw_event, row_number)
             self._validate_event_envelope(event, reference_value, row_number)
@@ -195,11 +284,52 @@ class BacenReportReconciler:
                 transactions.extend(self._decode_batch_event(
                     event, reference_date, row_number
                 ))
+            elif event_type == _PIX_MED_EVENT_TYPE:
+                refund = self._decode_med_refund_event(event, row_number)
+                seen = refund_history[refund["refund_id"]]
+                if any(item["source_digest"] == refund["source_digest"] for item in seen):
+                    continue
+                if any(not self._same_refund_identity(item, refund) for item in seen):
+                    raise ValueError(
+                        f"MED refund event {row_number} changes refund identity"
+                    )
+                if any(item["occurred_at"] == refund["occurred_at"] for item in seen):
+                    raise ValueError(
+                        f"MED refund event {row_number} conflicts at the same instant"
+                    )
+                seen.append(refund)
+                refund_event_count += 1
             else:
                 raise ValueError(
                     f"settlement event {row_number} has an unsupported event type"
                 )
-        return self.reconcile(regulatory_report, transactions)
+            if refund_event_count > _MAXIMUM_MED_REFUND_EVENTS:
+                raise ValueError("MED refund event stream exceeds the supported size")
+        refunds = self._current_med_refunds(refund_history, reference_date)
+        return self.reconcile(regulatory_report, transactions, refunds)
+
+    def reconcile_and_submit_pix_med(
+        self,
+        regulatory_report: Mapping[str, object],
+        settlement_events: Iterable[Mapping[str, object] | str],
+        submission_id: str,
+        ledger_client: PixMedLedgerClient,
+        review_queue: PixMedReviewQueue,
+    ) -> Mapping[str, object]:
+        result = self.reconcile_events(regulatory_report, settlement_events)
+        response = ledger_client.submit_pix_med_refund_reconciliation(
+            result.reference_date.isoformat(),
+            submission_id,
+            result.expected_refund_count,
+            result.observed_refund_count,
+            result.expected_refund_volume,
+            result.observed_refund_volume,
+            result.source_digest,
+        )
+        if not isinstance(response, Mapping):
+            raise TypeError("ledger client must return a reconciliation mapping")
+        review_queue.enqueue_pix_med_reconciliation(response)
+        return response
 
     def _event_mapping(
         self,
@@ -232,12 +362,16 @@ class BacenReportReconciler:
         if event.get("eventType") not in {
             "LEDGER_SETTLEMENT_V1",
             "LEDGER_SETTLEMENT_BATCH_V1",
+            _PIX_MED_EVENT_TYPE,
         }:
             raise ValueError(
                 f"settlement event {row_number} has an unsupported event type"
             )
         event_reference = event.get("reference_date")
-        if event_reference != reference_value:
+        if (
+            event.get("eventType") != _PIX_MED_EVENT_TYPE
+            and event_reference != reference_value
+        ):
             raise ValueError(
                 f"settlement event {row_number} has a different reference date"
             )
@@ -310,6 +444,188 @@ class BacenReportReconciler:
         )
         self._verify_batch_totals(event, normalized, row_number)
         return normalized
+
+    def _decode_med_refund_event(
+        self,
+        event: Mapping[str, object],
+        row_number: int,
+    ) -> dict[str, object]:
+        notification_id = event.get("notificationId")
+        recipient_id = event.get("recipientId")
+        channels = event.get("channels")
+        priority = event.get("priority")
+        payload = event.get("payload")
+        if (
+            not isinstance(notification_id, str)
+            or not isinstance(recipient_id, str)
+            or not recipient_id.strip()
+            or not isinstance(channels, list)
+            or any(not isinstance(channel, str) or not channel for channel in channels)
+            or not isinstance(priority, str)
+            or not isinstance(payload, Mapping)
+        ):
+            raise ValueError(f"MED refund event {row_number} has an invalid envelope")
+
+        refund_id = payload.get("refundId")
+        transaction_id = payload.get("transactionId")
+        amount_value = payload.get("amount")
+        status = payload.get("status")
+        reason = payload.get("reason")
+        protocol = payload.get("protocol")
+        processed_at_value = payload.get("processedAt")
+        if (
+            not isinstance(refund_id, str)
+            or not refund_id.strip()
+            or notification_id != f"pix-med-refund:{refund_id}"
+            or not isinstance(transaction_id, str)
+            or not transaction_id.strip()
+            or not isinstance(amount_value, str)
+            or not isinstance(status, str)
+            or status not in _REFUND_TRANSITIONS
+            or not isinstance(reason, str)
+            or reason not in {"FRAUD", "OPERATIONAL_FAILURE"}
+            or (protocol is not None and not isinstance(protocol, str))
+            or not isinstance(processed_at_value, str)
+            or payload.get("event") != "PIX_MED_REFUND_STATUS"
+        ):
+            raise ValueError(f"MED refund event {row_number} has an invalid payload")
+
+        amount = self._money(amount_value, f"MED refund event {row_number}.amount")
+        if amount <= 0 or format(amount, ".2f") != amount_value:
+            raise ValueError(
+                f"MED refund event {row_number} amount is not canonical"
+            )
+        try:
+            occurred_at = datetime.fromisoformat(
+                processed_at_value.replace("Z", "+00:00")
+            )
+        except ValueError:
+            raise ValueError(
+                f"MED refund event {row_number} has an invalid timestamp"
+            ) from None
+        if occurred_at.tzinfo is None:
+            raise ValueError(
+                f"MED refund event {row_number} timestamp must include a timezone"
+            )
+
+        canonical_fields = (
+            event["schemaVersion"],
+            event["eventType"],
+            notification_id,
+            recipient_id,
+            ",".join(channels),
+            priority,
+            payload["event"],
+            transaction_id,
+            refund_id,
+            amount_value,
+            status,
+            reason,
+            "" if protocol is None else protocol,
+            processed_at_value,
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in canonical_fields
+        )
+        self._verify_event_digest(
+            event.get("sourceDigest"),
+            canonical,
+            f"MED refund event {row_number}",
+        )
+        return {
+            "refund_id": refund_id.strip(),
+            "transaction_id": transaction_id.strip(),
+            "amount": amount,
+            "status": status,
+            "reason": reason,
+            "recipient_id": recipient_id.strip(),
+            "source_digest": event["sourceDigest"],
+            "occurred_at": occurred_at,
+            "business_date": occurred_at.astimezone(_BRAZIL_ZONE).date(),
+        }
+
+    def _same_refund_identity(
+        self,
+        first: Mapping[str, object],
+        second: Mapping[str, object],
+    ) -> bool:
+        return all(
+            first[field] == second[field]
+            for field in (
+                "transaction_id",
+                "amount",
+                "reason",
+                "recipient_id",
+            )
+        )
+
+    def _current_med_refunds(
+        self,
+        histories: Mapping[str, list[Mapping[str, object]]],
+        reference_date: date,
+    ) -> list[dict[str, object]]:
+        completed = []
+        for refund_history in histories.values():
+            prior_status = None
+            latest = None
+            for refund in sorted(
+                refund_history,
+                key=lambda item: item["occurred_at"],
+            ):
+                if (
+                    prior_status is not None
+                    and refund["status"] != prior_status
+                    and refund["status"] not in _REFUND_TRANSITIONS[prior_status]
+                ):
+                    raise ValueError("MED refund status history is not monotonic")
+                prior_status = refund["status"]
+                latest = refund
+            if (
+                latest is not None
+                and latest["status"] == "COMPLETED"
+                and latest["business_date"] == reference_date
+            ):
+                completed.append({
+                    "refund_id": latest["refund_id"],
+                    "amount": latest["amount"],
+                    "status": "COMPLETED",
+                })
+        return completed
+
+    def _observed_refunds(
+        self,
+        refund_events: Iterable[Mapping[str, object]],
+    ) -> tuple[int, Decimal]:
+        if refund_events is None:
+            raise ValueError("refund_events are required")
+        by_refund = {}
+        for row_number, refund in enumerate(refund_events, start=1):
+            if not isinstance(refund, Mapping):
+                raise ValueError(f"MED refund {row_number} must be a mapping")
+            refund_id = refund.get("refund_id")
+            if not isinstance(refund_id, str) or not refund_id.strip():
+                raise ValueError(f"MED refund {row_number} has no refund_id")
+            status = refund.get("status")
+            if status != "COMPLETED":
+                if status not in _REFUND_TRANSITIONS:
+                    raise ValueError(f"MED refund {row_number} has an invalid status")
+                continue
+            amount = self._money(
+                refund.get("amount"),
+                f"MED refund {row_number}.amount",
+            )
+            if amount <= 0:
+                raise ValueError(f"MED refund {row_number} has an invalid amount")
+            prior = by_refund.get(refund_id)
+            if prior is not None:
+                if prior != amount:
+                    raise ValueError(
+                        f"MED refund {row_number} reuses a refund_id with another amount"
+                    )
+                continue
+            by_refund[refund_id] = amount
+        return len(by_refund), sum(by_refund.values(), _ZERO).quantize(_CENT)
 
     def _normalize_event_transaction(
         self,
@@ -467,7 +783,7 @@ class BacenReportReconciler:
 
     def _expected_by_rail(
         self, report: Mapping[str, object]
-    ) -> dict[str, tuple[int, int, Decimal, Decimal]]:
+    ) -> dict[str, tuple[int, int, Decimal, Decimal, int | None]]:
         rails = report.get("rails")
         if not isinstance(rails, list):
             raise ValueError("regulatory report rails must be a list")
@@ -492,6 +808,15 @@ class BacenReportReconciler:
             reversed_volume = self._money(
                 item.get("reversedVolume"), f"rails[{row_number}].reversedVolume"
             )
+            reversed_count_value = item.get("reversedCount")
+            reversed_count = (
+                None
+                if reversed_count_value is None
+                else self._integer(
+                    reversed_count_value,
+                    f"rails[{row_number}].reversedCount",
+                )
+            )
             if settled_count > transaction_count:
                 raise ValueError(f"regulatory report rail {row_number} has invalid counts")
             expected[rail] = (
@@ -499,6 +824,7 @@ class BacenReportReconciler:
                 settled_count,
                 settled_volume,
                 reversed_volume,
+                reversed_count,
             )
         return expected
 
