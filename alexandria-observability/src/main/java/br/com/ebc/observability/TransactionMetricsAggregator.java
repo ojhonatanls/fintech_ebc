@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.HashMap;
+import java.util.UUID;
 
 public class TransactionMetricsAggregator {
 
@@ -20,6 +22,7 @@ public class TransactionMetricsAggregator {
     private final Duration window;
     private final long windowMillis;
     private final NavigableMap<Instant, MetricBucket> buckets = new TreeMap<>();
+    private final Map<UUID, PixMedSample> pixMedSamples = new HashMap<>();
 
     public TransactionMetricsAggregator(Duration window) {
         if (window == null || window.isNegative() || window.isZero()
@@ -55,16 +58,51 @@ public class TransactionMetricsAggregator {
         }
     }
 
+    public synchronized void recordPixMedRefundReconciliation(
+            UUID reconciliationId,
+            BigDecimal expectedVolume,
+            BigDecimal observedVolume,
+            Instant occurredAt) {
+        Objects.requireNonNull(reconciliationId, "PIX MED reconciliation id is required");
+        BigDecimal expected = validateRefundVolume(expectedVolume);
+        BigDecimal observed = validateRefundVolume(observedVolume);
+        Objects.requireNonNull(occurredAt, "PIX MED reconciliation timestamp is required");
+        PixMedSample prior = pixMedSamples.get(reconciliationId);
+        if (prior != null) {
+            if (!prior.matches(occurredAt, expected, observed)) {
+                throw new IllegalArgumentException(
+                        "PIX MED reconciliation id was replayed with different totals");
+            }
+            return;
+        }
+        BigDecimal absoluteVariance = expected.subtract(observed).abs();
+        MetricBucket bucket = bucket(occurredAt);
+        bucket.pixMedRefundReconciliationCount++;
+        if (absoluteVariance.signum() != 0) {
+            bucket.pixMedRefundDivergenceCount++;
+        }
+        bucket.pixMedRefundAbsoluteVariance =
+                bucket.pixMedRefundAbsoluteVariance.add(absoluteVariance);
+        pixMedSamples.put(
+                reconciliationId,
+                new PixMedSample(occurredAt, expected, observed));
+    }
+
     public synchronized TransactionMetricsSnapshot snapshot(Instant asOf) {
         Objects.requireNonNull(asOf, "Snapshot instant is required");
         Instant windowStart = asOf.minus(window);
         buckets.headMap(windowStart, false).clear();
+        pixMedSamples.entrySet().removeIf(
+                sample -> sample.getValue().occurredAt().isBefore(windowStart));
 
         long transactionCount = 0;
         long ledgerLatencySampleCount = 0;
         long spiResponseCount = 0;
         long spiFailureCount = 0;
+        long pixMedRefundReconciliationCount = 0;
+        long pixMedRefundDivergenceCount = 0;
         BigDecimal ledgerLatencyTotal = BigDecimal.ZERO;
+        BigDecimal pixMedRefundAbsoluteVariance = BigDecimal.ZERO;
         for (Map.Entry<Instant, MetricBucket> entry
                 : buckets.subMap(windowStart, true, asOf, true).entrySet()) {
             MetricBucket bucket = entry.getValue();
@@ -73,6 +111,10 @@ public class TransactionMetricsAggregator {
             ledgerLatencyTotal = ledgerLatencyTotal.add(bucket.ledgerLatencyTotal);
             spiResponseCount += bucket.spiResponseCount;
             spiFailureCount += bucket.spiFailureCount;
+            pixMedRefundReconciliationCount += bucket.pixMedRefundReconciliationCount;
+            pixMedRefundDivergenceCount += bucket.pixMedRefundDivergenceCount;
+            pixMedRefundAbsoluteVariance = pixMedRefundAbsoluteVariance.add(
+                    bucket.pixMedRefundAbsoluteVariance);
         }
 
         BigDecimal transactionsPerSecond = BigDecimal.valueOf(transactionCount)
@@ -101,7 +143,10 @@ public class TransactionMetricsAggregator {
                 spiFailureCount,
                 errorRate,
                 windowStart,
-                asOf);
+                asOf,
+                pixMedRefundReconciliationCount,
+                pixMedRefundDivergenceCount,
+                pixMedRefundAbsoluteVariance.setScale(2, RoundingMode.HALF_UP));
     }
 
     private MetricBucket bucket(Instant occurredAt) {
@@ -118,11 +163,38 @@ public class TransactionMetricsAggregator {
         return latencyMillis.setScale(LATENCY_SCALE, RoundingMode.UNNECESSARY);
     }
 
+    private BigDecimal validateRefundVolume(BigDecimal value) {
+        if (value == null || value.signum() < 0
+                || value.stripTrailingZeros().scale() > 2
+                || value.precision() > 18) {
+            throw new IllegalArgumentException(
+                    "PIX MED refund volume must be a nonnegative ledger amount");
+        }
+        return value.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
     private static final class MetricBucket {
         private long transactionCount;
         private BigDecimal ledgerLatencyTotal = BigDecimal.ZERO;
         private long ledgerLatencySampleCount;
         private long spiResponseCount;
         private long spiFailureCount;
+        private long pixMedRefundReconciliationCount;
+        private long pixMedRefundDivergenceCount;
+        private BigDecimal pixMedRefundAbsoluteVariance = BigDecimal.ZERO;
+    }
+
+    private record PixMedSample(
+            Instant occurredAt,
+            BigDecimal expectedVolume,
+            BigDecimal observedVolume) {
+        private boolean matches(
+                Instant instant,
+                BigDecimal expected,
+                BigDecimal observed) {
+            return occurredAt.equals(instant)
+                    && expectedVolume.compareTo(expected) == 0
+                    && observedVolume.compareTo(observed) == 0;
+        }
     }
 }
