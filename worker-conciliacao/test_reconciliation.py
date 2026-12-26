@@ -44,6 +44,60 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         ).hexdigest()
         return report
 
+    def _med_event(
+        self,
+        refund_id,
+        status,
+        processed_at,
+        amount="0.01",
+        protocol=None,
+    ):
+        payload = {
+            "event": "PIX_MED_REFUND_STATUS",
+            "transactionId": "PIX-ORIGINAL-1",
+            "refundId": refund_id,
+            "amount": amount,
+            "status": status,
+            "reason": "FRAUD",
+            "protocol": protocol,
+            "processedAt": processed_at,
+            "legacyField": None,
+        }
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "PIX_MED_REFUND_STATUS_V1",
+            "notificationId": f"pix-med-refund:{refund_id}",
+            "recipientId": "12345678",
+            "channels": ["PUSH", "SMS"],
+            "priority": "HIGH",
+            "payload": payload,
+            "legacyEnvelopeField": {"source": "v1"},
+        }
+        canonical_fields = (
+            event["schemaVersion"],
+            event["eventType"],
+            event["notificationId"],
+            event["recipientId"],
+            ",".join(event["channels"]),
+            event["priority"],
+            payload["event"],
+            payload["transactionId"],
+            payload["refundId"],
+            payload["amount"],
+            payload["status"],
+            payload["reason"],
+            "" if protocol is None else protocol,
+            payload["processedAt"],
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in canonical_fields
+        )
+        event["sourceDigest"] = hashlib.sha256(
+            canonical.encode("utf-8")
+        ).hexdigest()
+        return event
+
     def test_reconciles_bacen_etl_contract_against_settled_transactions(self):
         report = self._regulatory_report(2, 2, "200.00")
         transactions = [
@@ -163,6 +217,130 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         event["rails"][1]["settledVolume"] = "59.99"
         with self.assertRaisesRegex(ValueError, "rail totals"):
             BacenReportReconciler().reconcile_events(report, [event])
+
+    def test_reconciles_med_refund_replay_out_of_order_and_brazilian_day_boundary(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        report["reversedCount"] = 1
+        report["reversedVolume"] = "0.01"
+        report["rails"][0]["reversedCount"] = 1
+        report["rails"][0]["reversedVolume"] = "0.01"
+        accepted = self._med_event(
+            "MED-REFUND-1",
+            "ACCEPTED",
+            "2026-12-05T00:50:00Z",
+        )
+        processing = self._med_event(
+            "MED-REFUND-1",
+            "PROCESSING",
+            "2026-12-05T00:55:00Z",
+        )
+        completed = self._med_event(
+            "MED-REFUND-1",
+            "COMPLETED",
+            "2026-12-05T01:00:00Z",
+            protocol=None,
+        )
+
+        result = BacenReportReconciler().reconcile_events(
+            report,
+            [completed, accepted, processing, completed],
+        )
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(1, result.expected_refund_count)
+        self.assertEqual(1, result.observed_refund_count)
+        self.assertEqual(Decimal("0.01"), result.observed_refund_volume)
+
+    def test_legacy_report_without_refund_count_keeps_count_unknown(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        report["reversedVolume"] = "0.01"
+        report["rails"][0]["reversedVolume"] = "0.01"
+        event = self._med_event(
+            "MED-LEGACY-2",
+            "COMPLETED",
+            "2026-12-04T10:00:00-03:00",
+        )
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertTrue(result.is_reconciled)
+        self.assertIsNone(result.expected_refund_count)
+        self.assertEqual(1, result.observed_refund_count)
+        self.assertEqual(Decimal("0.01"), result.expected_refund_volume)
+
+    def test_reports_one_cent_med_refund_divergence(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        report["reversedCount"] = 1
+        report["reversedVolume"] = "0.02"
+        report["rails"][0]["reversedCount"] = 1
+        report["rails"][0]["reversedVolume"] = "0.02"
+        event = self._med_event(
+            "MED-DIVERGENT-3",
+            "COMPLETED",
+            "2026-12-04T10:00:00-03:00",
+        )
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertFalse(result.is_reconciled)
+        self.assertEqual(
+            ["PIX_MED_REFUND_VOLUME_MISMATCH"],
+            [finding.code for finding in result.findings],
+        )
+        self.assertEqual(Decimal("0.01"), result.findings[0].variance)
+
+    def test_submits_reconciled_med_totals_and_forwards_the_response_to_risk(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        report["reversedCount"] = 1
+        report["reversedVolume"] = "0.01"
+        report["rails"][0]["reversedCount"] = 1
+        report["rails"][0]["reversedVolume"] = "0.01"
+        event = self._med_event(
+            "MED-WORKFLOW-4",
+            "COMPLETED",
+            "2026-12-04T10:00:00-03:00",
+        )
+        submitted = {}
+        queued = []
+        response = {
+            "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
+            "status": "RECONCILED",
+            "reconciled": True,
+        }
+
+        class LedgerClient:
+            def submit_pix_med_refund_reconciliation(
+                self,
+                reference_date,
+                submission_id,
+                expected_count,
+                observed_count,
+                expected_volume,
+                observed_volume,
+                source_digest,
+            ):
+                submitted.update(locals())
+                return response
+
+        class ReviewQueue:
+            def enqueue_pix_med_reconciliation(self, reconciliation):
+                queued.append(reconciliation)
+
+        result = BacenReportReconciler().reconcile_and_submit_pix_med(
+            report,
+            [event],
+            response["submissionId"],
+            LedgerClient(),
+            ReviewQueue(),
+        )
+
+        self.assertEqual(response, result)
+        self.assertEqual(date(2026, 12, 4).isoformat(), submitted["reference_date"])
+        self.assertEqual(1, submitted["expected_count"])
+        self.assertEqual(1, submitted["observed_count"])
+        self.assertEqual(Decimal("0.01"), submitted["expected_volume"])
+        self.assertEqual(Decimal("0.01"), submitted["observed_volume"])
+        self.assertEqual([response], queued)
 
     def test_reports_count_and_volume_divergences_per_rail(self):
         report = self._regulatory_report(2, 2, "200.00")
