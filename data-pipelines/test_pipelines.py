@@ -8,6 +8,57 @@ from bacen_regulatory_etl import BacenRegulatoryETL
 
 
 class BacenRegulatoryEtlTest(unittest.TestCase):
+    def _med_event(
+        self,
+        refund_id,
+        status,
+        processed_at,
+        *,
+        amount="0.01",
+        protocol="MED-PROTOCOL",
+    ):
+        payload = {
+            "event": "PIX_MED_REFUND_STATUS",
+            "transactionId": "E2E-ORIGINAL-1",
+            "refundId": refund_id,
+            "amount": amount,
+            "status": status,
+            "reason": "FRAUD",
+            "protocol": protocol,
+            "processedAt": processed_at,
+        }
+        channels = ["push", "email", "sms"]
+        values = (
+            "1.0",
+            "PIX_MED_REFUND_STATUS_V1",
+            f"pix-med-refund:{refund_id}",
+            "1234",
+            ",".join(channels),
+            "CRITICAL",
+            payload["event"],
+            payload["transactionId"],
+            payload["refundId"],
+            payload["amount"],
+            payload["status"],
+            payload["reason"],
+            "" if protocol is None else protocol,
+            payload["processedAt"],
+        )
+        canonical = "".join(
+            f"{len(value.encode('utf-8'))}:{value}\n"
+            for value in values
+        )
+        return {
+            "schemaVersion": "1.0",
+            "eventType": "PIX_MED_REFUND_STATUS_V1",
+            "notificationId": f"pix-med-refund:{refund_id}",
+            "recipientId": "1234",
+            "channels": channels,
+            "priority": "CRITICAL",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "payload": payload,
+        }
+
     def test_consumes_java_settlement_batch_contract(self):
         transactions = [
             {
@@ -194,6 +245,86 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
         self.assertIn("source_digest", report.to_csv())
         self.assertIn("report_digest", report.to_csv())
         self.assertEqual(64, len(report.source_digest))
+
+    def test_counts_completed_med_refunds_at_the_cent_boundary(self):
+        event = self._med_event(
+            "MED-001",
+            "COMPLETED",
+            "2026-12-04T15:00:00Z",
+        )
+
+        report = BacenRegulatoryETL().build_report_from_settlement_events(
+            "12345678",
+            date(2026, 12, 4),
+            [event],
+        )
+        payload = report.as_dict()
+
+        self.assertEqual(1, report.reversed_count)
+        self.assertEqual(Decimal("0.01"), report.reversed_volume)
+        self.assertEqual(1, report.rails[0].reversed_count)
+        self.assertEqual(1, payload["reversedCount"])
+        self.assertEqual(1, payload["rails"][0]["reversedCount"])
+
+    def test_replays_med_statuses_out_of_order_without_counting_twice(self):
+        completed = self._med_event(
+            "MED-002",
+            "COMPLETED",
+            "2026-12-04T15:04:00Z",
+        )
+        accepted = self._med_event(
+            "MED-002",
+            "ACCEPTED",
+            "2026-12-04T15:00:00Z",
+        )
+        processing = self._med_event(
+            "MED-002",
+            "PROCESSING",
+            "2026-12-04T15:02:00Z",
+        )
+        completed["payload"]["compatField"] = None
+        completed["legacyExtra"] = {"producer": "older-core"}
+
+        report = BacenRegulatoryETL().build_report_from_settlement_events(
+            "12345678",
+            date(2026, 12, 4),
+            [completed, accepted, processing, completed],
+        )
+
+        self.assertEqual(1, report.reversed_count)
+        self.assertEqual(Decimal("0.01"), report.reversed_volume)
+        self.assertEqual(1, report.total_count)
+
+    def test_rejects_med_refund_payload_changed_after_signing(self):
+        event = self._med_event(
+            "MED-003",
+            "COMPLETED",
+            "2026-12-04T15:00:00Z",
+        )
+        event["payload"]["amount"] = "1.00"
+
+        with self.assertRaisesRegex(ValueError, "digest validation"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [event],
+            )
+
+    def test_assigns_utc_midnight_records_to_the_brazil_calendar_day(self):
+        report = BacenRegulatoryETL().build_report(
+            "12345678",
+            date(2026, 12, 4),
+            [{
+                "transaction_id": "PIX-MIDNIGHT-1",
+                "occurred_at": "2026-12-05T01:00:00Z",
+                "rail": "PIX",
+                "amount": "10.00",
+                "status": "SETTLED",
+            }],
+        )
+
+        self.assertEqual(1, report.total_count)
+        self.assertEqual(Decimal("10.00"), report.settled_volume)
 
 
 if __name__ == "__main__":
