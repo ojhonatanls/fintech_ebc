@@ -10,6 +10,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -37,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,6 +66,9 @@ class LedgerSettlementReconciliationServiceTest {
     @Mock
     private OutboxEventService outboxEventService;
 
+    @Mock
+    private JdbcTemplate jdbcTemplate;
+
     private final ObjectMapper objectMapper =
             new ObjectMapper().registerModule(new JavaTimeModule());
     private final AtomicReference<LedgerSettlementReconciliation> savedReconciliation =
@@ -80,6 +86,7 @@ class LedgerSettlementReconciliationServiceTest {
                 reconciliationRepository,
                 lineRepository,
                 outboxEventService,
+                jdbcTemplate,
                 objectMapper,
                 BANK_HMAC_SECRET);
         savedReconciliation.set(null);
@@ -124,6 +131,113 @@ class LedgerSettlementReconciliationServiceTest {
                 eq(LedgerSettlementEventPublisher.RECONCILIATION_EVENT_TYPE),
                 eq(batch.getId()),
                 anyString());
+    }
+
+    @Test
+    void persistsOneCentMedReconciliationAndPublishesItsOutboxEvent() {
+        UUID submissionId = UUID.randomUUID();
+        PixMedRefundReconciliationRequest request = medRequest(
+                submissionId,
+                1,
+                1,
+                "0.01",
+                "0.01",
+                "a".repeat(64));
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setId(UUID.randomUUID());
+        doReturn(List.of()).when(jdbcTemplate).query(
+                anyString(),
+                any(RowMapper.class),
+                any(Object[].class));
+        when(outboxEventService.enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString())).thenReturn(outboxEvent);
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+        PixMedRefundReconciliationRequest.Response result =
+                service.reconcilePixMedRefunds(request, medSignature(request));
+
+        assertTrue(result.reconciled());
+        assertEquals(1, result.expectedCount());
+        assertEquals(1, result.observedCount());
+        assertEquals(new BigDecimal("0.01"), result.expectedVolume());
+        assertEquals(new BigDecimal("0.00"), result.netVariance());
+        verify(outboxEventService).enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString());
+        verify(jdbcTemplate).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void retriesTheSameMedSubmissionWithoutCreatingAnotherOutboxEvent() {
+        UUID submissionId = UUID.randomUUID();
+        PixMedRefundReconciliationRequest request = medRequest(
+                submissionId,
+                null,
+                1,
+                "0.01",
+                "0.01",
+                "b".repeat(64));
+        PixMedRefundReconciliationRequest.Response existing =
+                new PixMedRefundReconciliationRequest.Response(
+                        UUID.randomUUID(),
+                        submissionId,
+                        request.referenceDate(),
+                        null,
+                        1,
+                        new BigDecimal("0.01"),
+                        new BigDecimal("0.01"),
+                        new BigDecimal("0.00"),
+                        request.sourceDigest(),
+                        request.inputDigest(),
+                        "RECONCILED",
+                        true);
+        doReturn(List.of(existing)).when(jdbcTemplate).query(
+                anyString(),
+                any(RowMapper.class),
+                any(Object[].class));
+
+        PixMedRefundReconciliationRequest.Response result =
+                service.reconcilePixMedRefunds(request, medSignature(request));
+
+        assertEquals(existing, result);
+        verify(outboxEventService, never()).enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString());
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void recordsAOneCentMedVarianceAsDivergent() {
+        UUID submissionId = UUID.randomUUID();
+        PixMedRefundReconciliationRequest request = medRequest(
+                submissionId,
+                2,
+                1,
+                "0.02",
+                "0.01",
+                "c".repeat(64));
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setId(UUID.randomUUID());
+        doReturn(List.of()).when(jdbcTemplate).query(
+                anyString(),
+                any(RowMapper.class),
+                any(Object[].class));
+        when(outboxEventService.enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString())).thenReturn(outboxEvent);
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+        PixMedRefundReconciliationRequest.Response result =
+                service.reconcilePixMedRefunds(request, medSignature(request));
+
+        assertFalse(result.reconciled());
+        assertEquals("DIVERGENT", result.status());
+        assertEquals(new BigDecimal("0.01"), result.netVariance());
     }
 
     @Test
@@ -559,6 +673,40 @@ class LedgerSettlementReconciliationServiceTest {
             message += "\n" + digest;
         }
         return hmac(message);
+    }
+
+    private PixMedRefundReconciliationRequest medRequest(
+            UUID submissionId,
+            Integer expectedCount,
+            int observedCount,
+            String expectedVolume,
+            String observedVolume,
+            String sourceDigest) {
+        LocalDate referenceDate = LocalDate.of(2026, 12, 11);
+        BigDecimal expected = new BigDecimal(expectedVolume).setScale(2);
+        BigDecimal observed = new BigDecimal(observedVolume).setScale(2);
+        String canonical = String.join("\n",
+                referenceDate.toString(),
+                submissionId.toString(),
+                expectedCount == null ? "" : expectedCount.toString(),
+                Integer.toString(observedCount),
+                expected.toPlainString(),
+                observed.toPlainString(),
+                sourceDigest);
+        return new PixMedRefundReconciliationRequest(
+                submissionId,
+                referenceDate,
+                expectedCount,
+                observedCount,
+                expected,
+                observed,
+                sourceDigest,
+                sha256(canonical));
+    }
+
+    private String medSignature(PixMedRefundReconciliationRequest request) {
+        return hmac("POST\n" + request.referenceDate() + "\n"
+                + request.submissionId() + "\n" + request.inputDigest());
     }
 
     private String readSignature(UUID reconciliationId) {
