@@ -24,14 +24,33 @@ function Extrato() {
   const [token, setToken] = useState("");
   const [feed, setFeed] = useState(null);
   const [contaSelecionada, setContaSelecionada] = useState("todas");
+  const [busca, setBusca] = useState("");
+  const [periodo, setPeriodo] = useState("todos");
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
 
   const transacoes = useMemo(() => {
     const todas = feed?.ultimasTransacoes ?? [];
-    if (contaSelecionada === "todas") return todas;
-    return todas.filter((item) => String(item.contaId) === contaSelecionada);
-  }, [feed, contaSelecionada]);
+    const consulta = busca.trim().toLocaleLowerCase("pt-BR");
+    const agora = Date.now();
+    const inicioPeriodo = periodo === "todos"
+      ? null
+      : agora - Number(periodo) * 24 * 60 * 60 * 1000;
+    return todas.filter((item) => {
+      const contaCorresponde = contaSelecionada === "todas"
+        || String(item.contaId) === contaSelecionada;
+      const criadaEm = Date.parse(item.criadaEm);
+      const periodoCorresponde = inicioPeriodo === null
+        || (Number.isFinite(criadaEm) && criadaEm >= inicioPeriodo && criadaEm <= agora);
+      const conteudo = [item.tipo, item.descricao, item.transacaoId]
+        .filter((valor) => valor !== null && valor !== undefined)
+        .join(" ")
+        .toLocaleLowerCase("pt-BR");
+      return contaCorresponde
+        && periodoCorresponde
+        && (!consulta || conteudo.includes(consulta));
+    });
+  }, [feed, contaSelecionada, busca, periodo]);
 
   async function entrar(event) {
     event.preventDefault();
@@ -73,6 +92,8 @@ function Extrato() {
     setToken("");
     setFeed(null);
     setContaSelecionada("todas");
+    setBusca("");
+    setPeriodo("todos");
     setSenha("");
   }
 
@@ -151,6 +172,15 @@ function Extrato() {
   }
 
   const contas = feed.contas ?? [];
+  const filtrosAtivos = busca.trim() !== ""
+    || periodo !== "todos"
+    || contaSelecionada !== "todas";
+
+  function limparFiltros() {
+    setBusca("");
+    setPeriodo("todos");
+    setContaSelecionada("todas");
+  }
 
   return (
     <main className="pagina pagina-dashboard">
@@ -231,8 +261,34 @@ function Extrato() {
               <p className="sobretitulo">MOVIMENTACOES</p>
               <h2 id="titulo-extrato">Seu extrato recente</h2>
             </div>
+          </div>
+          <div className="filtros-extrato">
+            <label className="filtro-busca" htmlFor="busca-extrato">
+              <span>Buscar movimentacao</span>
+              <input
+                autoComplete="off"
+                id="busca-extrato"
+                onChange={(event) => setBusca(event.target.value)}
+                placeholder="Descricao, tipo ou identificador"
+                type="search"
+                value={busca}
+              />
+            </label>
+            <label className="filtro-periodo" htmlFor="periodo-extrato">
+              <span>Periodo</span>
+              <select
+                id="periodo-extrato"
+                onChange={(event) => setPeriodo(event.target.value)}
+                value={periodo}
+              >
+                <option value="todos">Todo o historico recente</option>
+                <option value="7">Ultimos 7 dias</option>
+                <option value="30">Ultimos 30 dias</option>
+                <option value="90">Ultimos 90 dias</option>
+              </select>
+            </label>
             <label className="filtro-conta" htmlFor="filtro-conta">
-              <span className="visualmente-oculto">Filtrar por conta</span>
+              <span>Conta</span>
               <select
                 id="filtro-conta"
                 onChange={(event) => setContaSelecionada(event.target.value)}
@@ -247,10 +303,26 @@ function Extrato() {
               </select>
             </label>
           </div>
+          <p className="resultado-extrato" aria-live="polite">
+            {transacoes.length} {transacoes.length === 1
+              ? "movimentacao encontrada"
+              : "movimentacoes encontradas"}
+          </p>
           {transacoes.length === 0 ? (
-            <p className="estado-vazio">
-              {carregando ? "Carregando movimentacoes..." : "Nenhuma movimentacao recente."}
-            </p>
+            <div className="estado-extrato">
+              <p className="estado-vazio">
+                {carregando
+                  ? "Carregando movimentacoes..."
+                  : filtrosAtivos
+                    ? "Nenhuma movimentacao corresponde aos filtros."
+                    : "Nenhuma movimentacao recente."}
+              </p>
+              {filtrosAtivos && (
+                <button className="botao discreto" onClick={limparFiltros} type="button">
+                  Limpar filtros
+                </button>
+              )}
+            </div>
           ) : (
             <div className="tabela-conteiner">
               <table>
