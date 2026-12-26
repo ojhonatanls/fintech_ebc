@@ -206,6 +206,99 @@ class LedgerSettlementClientTest(unittest.TestCase):
             payload["entries"],
         )
 
+    def test_posts_med_reconciliation_with_nullable_legacy_count_and_hmac(self):
+        source_digest = "d" * 64
+        canonical = "\n".join((
+            "2026-12-11",
+            _SUBMISSION_ID,
+            "",
+            "1",
+            "0.01",
+            "0.01",
+            source_digest,
+        ))
+        input_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        reconciliation_id = "88396266-ec83-41e2-9952-27410e0f3006"
+        response = {
+            "reconciliationId": reconciliation_id,
+            "submissionId": _SUBMISSION_ID,
+            "referenceDate": "2026-12-11",
+            "expectedCount": None,
+            "observedCount": 1,
+            "expectedVolume": "0.01",
+            "observedVolume": "0.01",
+            "netVariance": "0.00",
+            "sourceDigest": source_digest,
+            "inputDigest": input_digest,
+            "status": "RECONCILED",
+            "reconciled": True,
+        }
+        client, transport = self._client([self._response_bytes(response)])
+
+        result = client.submit_pix_med_refund_reconciliation(
+            "2026-12-11",
+            _SUBMISSION_ID,
+            None,
+            1,
+            Decimal("0.01"),
+            Decimal("0.01"),
+            source_digest,
+        )
+
+        self.assertTrue(result["reconciled"])
+        self.assertEqual(Decimal("0.01"), result["observedVolume"])
+        method, url, headers, body, _ = transport.calls[0]
+        self.assertEqual("POST", method)
+        self.assertTrue(url.endswith("/ledger/pix-med-refund-reconciliations"))
+        signature = hmac.new(
+            _SECRET,
+            f"POST\n2026-12-11\n{_SUBMISSION_ID}\n{input_digest}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(signature, headers["X-Pix-Med-Signature"])
+        sent = json.loads(body)
+        self.assertIsNone(sent["expectedCount"])
+        self.assertEqual("0.01", sent["expectedVolume"])
+
+    def test_rejects_med_response_with_a_different_cent_variance(self):
+        source_digest = "e" * 64
+        canonical = "\n".join((
+            "2026-12-11",
+            _SUBMISSION_ID,
+            "1",
+            "1",
+            "0.02",
+            "0.01",
+            source_digest,
+        ))
+        input_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        response = {
+            "reconciliationId": _RECONCILIATION_ID,
+            "submissionId": _SUBMISSION_ID,
+            "referenceDate": "2026-12-11",
+            "expectedCount": 1,
+            "observedCount": 1,
+            "expectedVolume": "0.02",
+            "observedVolume": "0.01",
+            "netVariance": "0.00",
+            "sourceDigest": source_digest,
+            "inputDigest": input_digest,
+            "status": "DIVERGENT",
+            "reconciled": False,
+        }
+        client, _ = self._client([self._response_bytes(response)])
+
+        with self.assertRaisesRegex(SettlementClientError, "does not match"):
+            client.submit_pix_med_refund_reconciliation(
+                "2026-12-11",
+                _SUBMISSION_ID,
+                1,
+                1,
+                "0.02",
+                "0.01",
+                source_digest,
+            )
+
     def test_sends_signed_request_over_the_real_http_transport(self):
         response_body = json.dumps(
             self._matched_response(input_digest=self._input_digest()),
