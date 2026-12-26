@@ -47,6 +47,24 @@ class ManualReviewQueueTests(unittest.TestCase):
             alert_types,
         )
 
+    def med_reconciliation(self, **overrides):
+        payload = {
+            "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
+            "reconciliationId": "88396266-ec83-41e2-9952-27410e0f3006",
+            "expectedCount": None,
+            "observedCount": 1,
+            "expectedVolume": "0.02",
+            "observedVolume": "0.01",
+            "netVariance": "0.01",
+            "sourceDigest": "a" * 64,
+            "inputDigest": "b" * 64,
+            "status": "DIVERGENT",
+            "reconciled": False,
+            "legacyField": None,
+        }
+        payload.update(overrides)
+        return payload
+
     def test_enqueue_creates_auditable_queued_case(self):
         case = self.queue.enqueue(self.assessment())
 
@@ -68,6 +86,40 @@ class ManualReviewQueueTests(unittest.TestCase):
         with self.assertRaises(ReviewConflictError):
             self.queue.enqueue(self.assessment(score=360))
         self.assertEqual(self.queue.summary().total_cases, 1)
+
+    def test_pix_med_divergence_opens_one_idempotent_review_case(self):
+        reconciliation = self.med_reconciliation()
+
+        first = self.queue.enqueue_pix_med_reconciliation(reconciliation)
+        replay = self.queue.enqueue_pix_med_reconciliation(reconciliation)
+
+        self.assertEqual(first.case_id, replay.case_id)
+        self.assertEqual(first.transaction_id, "pix-med-refund:" + reconciliation["submissionId"])
+        self.assertEqual(first.priority, ReviewPriority.CRITICAL)
+        self.assertEqual(first.alert_types, ("PIX_MED_RECONCILIATION",))
+        self.assertEqual(self.queue.summary().total_cases, 1)
+
+        changed = self.med_reconciliation(inputDigest="c" * 64)
+        with self.assertRaises(ReviewConflictError):
+            self.queue.enqueue_pix_med_reconciliation(changed)
+        self.assertEqual(self.queue.summary().total_cases, 1)
+
+    def test_pix_med_matched_reconciliation_is_ignored_and_invalid_variance_rejected(self):
+        matched = self.med_reconciliation(
+            expectedCount=1,
+            expectedVolume="0.01",
+            observedVolume="0.01",
+            netVariance="0.00",
+            status="RECONCILED",
+            reconciled=True,
+        )
+        self.assertIsNone(self.queue.enqueue_pix_med_reconciliation(matched))
+        self.assertEqual(self.queue.summary().total_cases, 0)
+
+        with self.assertRaisesRegex(ValueError, "variance"):
+            self.queue.enqueue_pix_med_reconciliation(
+                self.med_reconciliation(netVariance="0.00")
+            )
 
     def test_batch_is_atomic_on_capacity_and_duplicate_conflicts(self):
         small_queue = ManualReviewQueue(clock=lambda: self.now, max_cases=2)
