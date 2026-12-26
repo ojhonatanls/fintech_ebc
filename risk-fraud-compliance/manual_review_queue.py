@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from hashlib import sha256
 import json
@@ -308,6 +309,93 @@ class ManualReviewQueue:
             for assessment in report.assessments
             if assessment.decision is FinalDecision.REVIEW
         )
+
+    def enqueue_pix_med_reconciliation(
+        self,
+        reconciliation: Mapping[str, object],
+    ) -> ManualReviewCase | None:
+        if not isinstance(reconciliation, Mapping):
+            raise TypeError("reconciliation must be a mapping")
+        status = reconciliation.get("status")
+        reconciled = reconciliation.get("reconciled")
+        if status == "RECONCILED" and reconciled is True:
+            return None
+        if status != "DIVERGENT" or reconciled is not False:
+            raise ValueError("PIX MED reconciliation status is invalid")
+
+        submission_id = self._required_text(
+            reconciliation.get("submissionId"),
+            "submissionId",
+        )
+        reconciliation_id = self._required_text(
+            reconciliation.get("reconciliationId"),
+            "reconciliationId",
+        )
+        source_digest = reconciliation.get("sourceDigest")
+        input_digest = reconciliation.get("inputDigest")
+        for field, digest in (
+            ("sourceDigest", source_digest),
+            ("inputDigest", input_digest),
+        ):
+            if (
+                not isinstance(digest, str)
+                or len(digest) != 64
+                or any(character not in "0123456789abcdef" for character in digest)
+            ):
+                raise ValueError(f"{field} must be a lowercase SHA-256 digest")
+
+        expected_count = reconciliation.get("expectedCount")
+        if expected_count is not None and (
+            isinstance(expected_count, bool)
+            or not isinstance(expected_count, int)
+            or expected_count < 0
+        ):
+            raise ValueError("expectedCount must be a non-negative integer or null")
+        observed_count = reconciliation.get("observedCount")
+        if (
+            isinstance(observed_count, bool)
+            or not isinstance(observed_count, int)
+            or observed_count < 0
+        ):
+            raise ValueError("observedCount must be a non-negative integer")
+        expected_volume = self._reconciliation_money(
+            reconciliation.get("expectedVolume"),
+            "expectedVolume",
+        )
+        observed_volume = self._reconciliation_money(
+            reconciliation.get("observedVolume"),
+            "observedVolume",
+        )
+        variance = self._reconciliation_money(
+            reconciliation.get("netVariance"),
+            "netVariance",
+            allow_negative=True,
+        )
+        if variance != expected_volume - observed_volume:
+            raise ValueError("PIX MED reconciliation variance does not match its volumes")
+        if (
+            (expected_count is not None and expected_count == observed_count)
+            and variance == 0
+        ):
+            raise ValueError("PIX MED reconciliation is not actually divergent")
+        factors = [
+            "PIX_MED_REFUND_RECONCILIATION",
+            f"PIX_MED_EXPECTED_COUNT_{expected_count if expected_count is not None else 'LEGACY'}",
+            f"PIX_MED_OBSERVED_COUNT_{observed_count}",
+            f"PIX_MED_EXPECTED_VOLUME_{expected_volume:.2f}",
+            f"PIX_MED_OBSERVED_VOLUME_{observed_volume:.2f}",
+            f"PIX_MED_SOURCE_{source_digest[:16]}",
+            f"PIX_MED_INPUT_{input_digest[:16]}",
+        ]
+        assessment = RiskAssessment(
+            f"pix-med-refund:{submission_id}",
+            FinalDecision.REVIEW,
+            550,
+            DecisionReason.FRAUD_REVIEW,
+            tuple(factors),
+            ("PIX_MED_RECONCILIATION",),
+        )
+        return self.enqueue(assessment)
 
     def get_case(self, case_id: str) -> ManualReviewCase:
         normalized = self._required_text(case_id, "case_id")
@@ -834,6 +922,28 @@ class ManualReviewQueue:
             "assessment_digest": assessment_digest,
             "priority": self._priority(assessment.score, alert_types),
         }
+
+    def _reconciliation_money(
+        self,
+        value: object,
+        field: str,
+        *,
+        allow_negative: bool = False,
+    ) -> Decimal:
+        if isinstance(value, bool) or isinstance(value, float):
+            raise ValueError(f"{field} must not use binary floating-point")
+        try:
+            amount = value if isinstance(value, Decimal) else Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError(f"{field} must be a valid amount") from None
+        if (
+            not amount.is_finite()
+            or (not allow_negative and amount < 0)
+            or amount.as_tuple().exponent < -2
+            or len(amount.as_tuple().digits) > 18
+        ):
+            raise ValueError(f"{field} is outside the supported money range")
+        return amount.quantize(Decimal("0.01"))
 
     def _labels(self, values: tuple[str, ...], field: str) -> tuple[str, ...]:
         if not isinstance(values, (tuple, list)):
