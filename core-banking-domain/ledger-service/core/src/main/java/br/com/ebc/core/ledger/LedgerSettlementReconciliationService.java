@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -15,6 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -49,6 +53,7 @@ public class LedgerSettlementReconciliationService {
     private final LedgerSettlementReconciliationRepository reconciliationRepository;
     private final LedgerSettlementReconciliationLineRepository lineRepository;
     private final OutboxEventService outboxEventService;
+    private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final String bankHmacSecret;
 
@@ -58,6 +63,7 @@ public class LedgerSettlementReconciliationService {
             LedgerSettlementReconciliationRepository reconciliationRepository,
             LedgerSettlementReconciliationLineRepository lineRepository,
             OutboxEventService outboxEventService,
+            JdbcTemplate jdbcTemplate,
             ObjectMapper objectMapper,
             @Value("${settlement.bank-hmac-secret:}") String bankHmacSecret) {
         this.batchRepository = Objects.requireNonNull(batchRepository);
@@ -65,6 +71,7 @@ public class LedgerSettlementReconciliationService {
         this.reconciliationRepository = Objects.requireNonNull(reconciliationRepository);
         this.lineRepository = Objects.requireNonNull(lineRepository);
         this.outboxEventService = Objects.requireNonNull(outboxEventService);
+        this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate);
         this.objectMapper = Objects.requireNonNull(objectMapper);
         this.bankHmacSecret = Objects.requireNonNull(bankHmacSecret);
     }
@@ -201,6 +208,146 @@ public class LedgerSettlementReconciliationService {
                 lineRepository.findByReconciliationIdOrderByTransacaoIdAsc(
                         reconciliation.getReconciliationId());
         return response(batch, reconciliation, lines);
+    }
+
+    @Transactional
+    public PixMedRefundReconciliationRequest.Response reconcilePixMedRefunds(
+            PixMedRefundReconciliationRequest request,
+            String signature) {
+        if (request == null
+                || request.submissionId() == null
+                || request.referenceDate() == null
+                || request.observedCount() < 0
+                || (request.expectedCount() != null && request.expectedCount() < 0)) {
+            throw new BusinessException("Campos da conciliacao PIX MED invalidos");
+        }
+        if (request.sourceDigest() == null
+                || !DIGEST_PATTERN.matcher(request.sourceDigest()).matches()) {
+            throw new BusinessException("Digest BACEN da conciliacao PIX MED invalido");
+        }
+        BigDecimal expectedVolume = reconciliationMoney(request.expectedVolume());
+        BigDecimal observedVolume = reconciliationMoney(request.observedVolume());
+        String canonical = String.join("\n",
+                request.referenceDate().toString(),
+                request.submissionId().toString(),
+                request.expectedCount() == null ? "" : request.expectedCount().toString(),
+                Integer.toString(request.observedCount()),
+                expectedVolume.toPlainString(),
+                observedVolume.toPlainString(),
+                request.sourceDigest());
+        String inputDigest = sha256(canonical);
+        if (!inputDigest.equals(request.inputDigest())) {
+            throw new BusinessException("Digest de entrada da conciliacao PIX MED invalido");
+        }
+        verifySignature(
+                "POST\n" + request.referenceDate() + "\n"
+                        + request.submissionId() + "\n" + inputDigest,
+                signature);
+
+        List<PixMedRefundReconciliationRequest.Response> prior =
+                jdbcTemplate.query("""
+                        SELECT reconciliation_id, submission_id, reference_date,
+                               expected_count, observed_count, expected_volume,
+                               observed_volume, net_variance, source_digest,
+                               input_digest, status
+                          FROM pix_med_refund_reconciliation
+                         WHERE reference_date = ? AND submission_id = ?
+                        """,
+                        this::pixMedRefundResponse,
+                        request.referenceDate(),
+                        request.submissionId());
+        if (!prior.isEmpty()) {
+            PixMedRefundReconciliationRequest.Response existing = prior.get(0);
+            if (!existing.inputDigest().equals(inputDigest)) {
+                throw new BusinessException(
+                        "Submissao PIX MED reutilizada com outro resultado");
+            }
+            return existing;
+        }
+
+        BigDecimal variance = expectedVolume.subtract(observedVolume)
+                .setScale(2, RoundingMode.UNNECESSARY);
+        boolean countMatches = request.expectedCount() == null
+                || request.expectedCount() == request.observedCount();
+        boolean reconciled = countMatches && variance.signum() == 0;
+        String status = reconciled ? "RECONCILED" : "DIVERGENT";
+        UUID reconciliationId = UUID.randomUUID();
+        PixMedRefundReconciliationRequest.Response response =
+                new PixMedRefundReconciliationRequest.Response(
+                        reconciliationId,
+                        request.submissionId(),
+                        request.referenceDate(),
+                        request.expectedCount(),
+                        request.observedCount(),
+                        expectedVolume,
+                        observedVolume,
+                        variance,
+                        request.sourceDigest(),
+                        inputDigest,
+                        status,
+                        reconciled);
+        OutboxEvent event = outboxEventService.enfileirar(
+                "PIX_MED_REFUND_RECONCILIATION_V1",
+                Math.max(1L, reconciliationId.getLeastSignificantBits() & Long.MAX_VALUE),
+                serializePixMedRefund(response));
+        if (event == null || event.getId() == null) {
+            throw new IllegalStateException(
+                    "Evento de conciliacao PIX MED nao foi persistido na outbox");
+        }
+        int inserted = jdbcTemplate.update("""
+                INSERT INTO pix_med_refund_reconciliation (
+                    reconciliation_id, reference_date, submission_id, input_digest,
+                    source_digest, expected_count, observed_count, expected_volume,
+                    observed_volume, net_variance, status, outbox_event_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                """,
+                reconciliationId,
+                request.referenceDate(),
+                request.submissionId(),
+                inputDigest,
+                request.sourceDigest(),
+                request.expectedCount(),
+                request.observedCount(),
+                expectedVolume,
+                observedVolume,
+                variance,
+                status,
+                event.getId());
+        if (inserted != 1) {
+            throw new IllegalStateException(
+                    "Resumo de conciliacao PIX MED nao foi persistido");
+        }
+        return response;
+    }
+
+    private BigDecimal reconciliationMoney(BigDecimal value) {
+        if (value == null || value.signum() < 0
+                || value.stripTrailingZeros().scale() > 2
+                || value.precision() > 18) {
+            throw new BusinessException(
+                    "Volume PIX MED deve ser monetario, nao negativo e caber no ledger");
+        }
+        return value.setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private PixMedRefundReconciliationRequest.Response pixMedRefundResponse(
+            ResultSet result,
+            int row) throws SQLException {
+        Integer expectedCount = (Integer) result.getObject("expected_count");
+        String status = result.getString("status");
+        return new PixMedRefundReconciliationRequest.Response(
+                result.getObject("reconciliation_id", UUID.class),
+                result.getObject("submission_id", UUID.class),
+                result.getObject("reference_date", LocalDate.class),
+                expectedCount,
+                result.getInt("observed_count"),
+                result.getBigDecimal("expected_volume"),
+                result.getBigDecimal("observed_volume"),
+                result.getBigDecimal("net_variance"),
+                result.getString("source_digest"),
+                result.getString("input_digest"),
+                status,
+                "RECONCILED".equals(status));
     }
 
     private void validarBatchId(String batchId) {
@@ -520,6 +667,20 @@ public class LedgerSettlementReconciliationService {
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException(
                     "Nao foi possivel serializar o resultado da conciliacao.",
+                    exception);
+        }
+    }
+
+    private String serializePixMedRefund(
+            PixMedRefundReconciliationRequest.Response response) {
+        try {
+            return objectMapper.writeValueAsString(Map.of(
+                    "schemaVersion", "1.0",
+                    "eventType", "PIX_MED_REFUND_RECONCILIATION_V1",
+                    "reconciliation", response));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException(
+                    "Falha ao serializar conciliacao PIX MED",
                     exception);
         }
     }
