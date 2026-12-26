@@ -7,6 +7,7 @@ import math
 import os
 import re
 from typing import Callable, Iterable, Mapping
+from datetime import date
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -360,6 +361,163 @@ class LedgerSettlementClient:
             normalized_submission_id,
             expected_input_digest,
         )
+
+    def submit_pix_med_refund_reconciliation(
+        self,
+        reference_date: str,
+        submission_id: str | UUID,
+        expected_count: int | None,
+        observed_count: int,
+        expected_volume: object,
+        observed_volume: object,
+        source_digest: str,
+    ) -> dict[str, object]:
+        if not isinstance(reference_date, str):
+            raise ValueError("reference_date must be an ISO date")
+        try:
+            normalized_date = date.fromisoformat(reference_date).isoformat()
+        except ValueError:
+            raise ValueError("reference_date must be an ISO date") from None
+        if normalized_date != reference_date:
+            raise ValueError("reference_date must be an ISO date")
+        normalized_submission_id = self._submission_id(submission_id)
+        expected_count = (
+            None
+            if expected_count is None
+            else self._response_validator.integer(expected_count, "expectedCount")
+        )
+        observed_count = self._response_validator.integer(
+            observed_count,
+            "observedCount",
+        )
+        expected_amount = self._response_validator.money(
+            expected_volume,
+            "expectedVolume",
+        )
+        observed_amount = self._response_validator.money(
+            observed_volume,
+            "observedVolume",
+        )
+        source_digest = self._response_validator.digest(source_digest, "sourceDigest")
+        canonical = "\n".join((
+            normalized_date,
+            normalized_submission_id,
+            "" if expected_count is None else str(expected_count),
+            str(observed_count),
+            format(expected_amount, ".2f"),
+            format(observed_amount, ".2f"),
+            source_digest,
+        ))
+        input_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        payload = json.dumps(
+            {
+                "submissionId": normalized_submission_id,
+                "referenceDate": normalized_date,
+                "expectedCount": expected_count,
+                "observedCount": observed_count,
+                "expectedVolume": format(expected_amount, ".2f"),
+                "observedVolume": format(observed_amount, ".2f"),
+                "sourceDigest": source_digest,
+                "inputDigest": input_digest,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        response = self._exchange(
+            "POST",
+            "/ledger/pix-med-refund-reconciliations",
+            {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Pix-Med-Signature": self._signature(
+                    f"POST\n{normalized_date}\n"
+                    f"{normalized_submission_id}\n{input_digest}"
+                ),
+            },
+            payload,
+        )
+        if not isinstance(response, Mapping):
+            raise SettlementClientError("ledger returned an invalid PIX MED response")
+        try:
+            reconciliation_id = self._submission_id(
+                response.get("reconciliationId")
+            )
+            response_submission_id = self._submission_id(
+                response.get("submissionId")
+            )
+            response_date = response.get("referenceDate")
+            response_expected_count = response.get("expectedCount")
+            if response_expected_count is not None:
+                response_expected_count = self._response_validator.integer(
+                    response_expected_count,
+                    "expectedCount",
+                )
+            response_observed_count = self._response_validator.integer(
+                response.get("observedCount"),
+                "observedCount",
+            )
+            response_expected_volume = self._response_validator.money(
+                response.get("expectedVolume"),
+                "expectedVolume",
+            )
+            response_observed_volume = self._response_validator.money(
+                response.get("observedVolume"),
+                "observedVolume",
+            )
+            variance = self._response_validator.money(
+                response.get("netVariance"),
+                "netVariance",
+                allow_negative=True,
+            )
+            response_source_digest = self._response_validator.digest(
+                response.get("sourceDigest"),
+                "sourceDigest",
+            )
+            response_input_digest = self._response_validator.digest(
+                response.get("inputDigest"),
+                "inputDigest",
+            )
+        except (TypeError, ValueError) as error:
+            raise SettlementClientError(str(error)) from None
+        count_matches = (
+            response_expected_count is None
+            or response_expected_count == response_observed_count
+        )
+        reconciled = (
+            count_matches
+            and response_expected_volume == response_observed_volume
+        )
+        status = "RECONCILED" if reconciled else "DIVERGENT"
+        if (
+            response_submission_id != normalized_submission_id
+            or response_date != normalized_date
+            or response_expected_count != expected_count
+            or response_observed_count != observed_count
+            or response_expected_volume != expected_amount
+            or response_observed_volume != observed_amount
+            or response_source_digest != source_digest
+            or response_input_digest != input_digest
+            or variance != expected_amount - observed_amount
+            or response.get("status") != status
+            or response.get("reconciled") is not reconciled
+        ):
+            raise SettlementClientError(
+                "ledger PIX MED response does not match the submitted reconciliation"
+            )
+        return {
+            "reconciliationId": reconciliation_id,
+            "submissionId": response_submission_id,
+            "referenceDate": response_date,
+            "expectedCount": response_expected_count,
+            "observedCount": response_observed_count,
+            "expectedVolume": response_expected_volume,
+            "observedVolume": response_observed_volume,
+            "netVariance": variance,
+            "sourceDigest": response_source_digest,
+            "inputDigest": response_input_digest,
+            "status": status,
+            "reconciled": reconciled,
+        }
 
     def submit_and_ingest(
         self,
