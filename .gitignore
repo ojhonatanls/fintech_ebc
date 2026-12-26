@@ -1,21 +1,48 @@
+# Build e compilação (Java, Kotlin, C/C++, Swift, Gradle)
 target/
 build/
 .gradle/
 .build/
 DerivedData/
 local.properties
+
+# Xcode
 xcuserdata/
 *.xcuserstate
+
+# Node.js
 node_modules/
+
+# Python
 __pycache__/
 .pytest_cache/
 *.py[cod]
+
+# IDEs (JetBrains / IntelliJ / Android Studio e VS Code)
 .idea/
 *.iml
 .vscode/
+
+# Logs e variáveis de ambiente
 *.log
 .env
+
+# Kate
 *.kate-swp
 .kateproject
 .kateproject.d/
+
+# Backups gerais
 *~
+
+# Neovim / Vim
+*.swp
+*.swo
+*.swn
+*.un~
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+Session.vim
+Sessionx.vim
+.nvim.lua
+.nvimlog
