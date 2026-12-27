@@ -9,6 +9,7 @@ from risk_compliance_orchestrator import (
     DecisionReason,
     FinalDecision,
     RiskCase,
+    RiskAssessment,
     RiskComplianceOrchestrator,
 )
 
@@ -235,6 +236,47 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
             payload["generatedAt"],
         )
 
+    def test_assessment_digest_binds_one_cent_amount(self):
+        one_cent = self.orchestrator.evaluate_one(
+            self.case("CARD-ONE-CENT", amount="0.01")
+        )
+        two_cents = self.orchestrator.evaluate_one(
+            self.case("CARD-ONE-CENT", amount="0.02")
+        )
+
+        self.assertEqual("0.01", one_cent.as_dict()["assessmentAmount"])
+        self.assertNotEqual(
+            one_cent.assessment_digest,
+            two_cents.assessment_digest,
+        )
+
+    def test_assessment_digest_normalizes_equivalent_money_scales(self):
+        integer_scale = self.orchestrator.evaluate_one(
+            self.case("CARD-SCALE", amount="1")
+        )
+        cent_scale = self.orchestrator.evaluate_one(
+            self.case("CARD-SCALE", amount="1.00")
+        )
+
+        self.assertEqual("1.00", integer_scale.as_dict()["assessmentAmount"])
+        self.assertEqual(
+            integer_scale.assessment_digest,
+            cent_scale.assessment_digest,
+        )
+
+    def test_legacy_assessment_constructor_keeps_legacy_payload_shape(self):
+        assessment = RiskAssessment(
+            "CARD-LEGACY",
+            FinalDecision.APPROVE,
+            0,
+            DecisionReason.CLEAR,
+            (),
+            (),
+        )
+
+        self.assertNotIn("assessmentDigest", assessment.as_dict())
+        self.assertNotIn("assessmentAmount", assessment.as_dict())
+
     def test_assessment_payload_matches_card_authorization_contract(self):
         report = self.orchestrator.evaluate_batch([self.case("CARD-1001")])
 
@@ -251,6 +293,8 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
                 "factors",
                 "alertTypes",
                 "requiresManualReview",
+                "assessmentDigest",
+                "assessmentAmount",
             },
             set(assessment),
         )
@@ -259,6 +303,7 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
         self.assertEqual("CLEAR", assessment["reason"])
         self.assertEqual(0, assessment["score"])
         self.assertFalse(assessment["requiresManualReview"])
+        self.assertRegex(assessment["assessmentDigest"], r"^[0-9a-f]{64}$")
 
     def test_reason_and_alert_type_counts_are_deterministic(self):
         payment = self.payment(
@@ -385,6 +430,8 @@ class RiskComplianceOrchestratorTest(unittest.TestCase):
                 "factors",
                 "alertTypes",
                 "requiresManualReview",
+                "assessmentDigest",
+                "assessmentAmount",
             },
             set(assessment.as_dict()),
         )
