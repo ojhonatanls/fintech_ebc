@@ -38,6 +38,8 @@ public class LedgerSettlementEventPublisher {
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}");
     private static final Pattern TRANSACTION_ID_PATTERN =
             Pattern.compile("[1-9][0-9]{0,18}");
+    private static final Pattern RISK_ASSESSMENT_DIGEST_PATTERN =
+            Pattern.compile("[0-9a-f]{64}");
     private static final int MAXIMUM_BATCH_SIZE = 50_000;
 
     private final OutboxEventService outboxEventService;
@@ -133,6 +135,9 @@ public class LedgerSettlementEventPublisher {
         payload.put("amount", entry.amount().toPlainString());
         payload.put("settled_at", entry.settledAt().toString());
         payload.put("reference_date", entry.settledAt().toLocalDate().toString());
+        if (entry.riskAssessmentDigest() != null) {
+            payload.put("risk_assessment_digest", entry.riskAssessmentDigest());
+        }
         payload.put("sourceDigest", entryDigest(entry));
         return Collections.unmodifiableMap(payload);
     }
@@ -157,7 +162,8 @@ public class LedgerSettlementEventPublisher {
                 Long.toString(transacao.getId()),
                 rail,
                 transacao.getValor(),
-                transacao.getCriadoEm()));
+                transacao.getCriadoEm(),
+                transacao.getRiskAssessmentDigest()));
     }
 
     private List<SettlementEntry> normalizeEntries(
@@ -194,11 +200,20 @@ public class LedgerSettlementEventPublisher {
         LocalDateTime settledAt = Objects.requireNonNull(
                 entry.settledAt(),
                 "settledAt");
+        String riskAssessmentDigest = entry.riskAssessmentDigest();
+        if (riskAssessmentDigest != null
+                && (!"CARD".equals(rail)
+                || !RISK_ASSESSMENT_DIGEST_PATTERN.matcher(
+                        riskAssessmentDigest).matches())) {
+            throw new IllegalArgumentException(
+                    "O digest de risco exige modalidade CARD e formato SHA-256.");
+        }
         return new SettlementEntry(
                 transactionId,
                 rail,
                 amount,
-                settledAt);
+                settledAt,
+                riskAssessmentDigest);
     }
 
     private String normalizeBatchId(String batchId) {
@@ -233,7 +248,8 @@ public class LedgerSettlementEventPublisher {
         String normalized = rail.trim().toUpperCase();
         if (!("PIX".equals(normalized)
                 || "TED".equals(normalized)
-                || "BOLETO".equals(normalized))) {
+                || "BOLETO".equals(normalized)
+                || "CARD".equals(normalized))) {
             throw new IllegalArgumentException(
                     "A modalidade de liquidação não é suportada.");
         }
@@ -260,6 +276,10 @@ public class LedgerSettlementEventPublisher {
         }
         if ("TRANSFERENCIA".equals(transactionType)) {
             return "TED";
+        }
+        if ("COMPRA_CARTAO_CREDITO".equals(transactionType)
+                || "COMPRA_CARTAO_DEBITO".equals(transactionType)) {
+            return "CARD";
         }
         throw new IllegalArgumentException(
                 "O tipo da transação não possui modalidade de liquidação.");
@@ -302,10 +322,13 @@ public class LedgerSettlementEventPublisher {
     }
 
     private String canonicalEntry(SettlementEntry entry) {
-        return entry.transactionId()
+        String canonical = entry.transactionId()
                 + "|" + entry.rail()
                 + "|" + entry.amount().toPlainString()
                 + "|" + entry.settledAt();
+        return entry.riskAssessmentDigest() == null
+                ? canonical
+                : canonical + "|risk:" + entry.riskAssessmentDigest();
     }
 
     private String sha256(String value) {
@@ -359,7 +382,16 @@ public class LedgerSettlementEventPublisher {
             String transactionId,
             String rail,
             BigDecimal amount,
-            LocalDateTime settledAt) {
+            LocalDateTime settledAt,
+            String riskAssessmentDigest) {
+
+        public SettlementEntry(
+                String transactionId,
+                String rail,
+                BigDecimal amount,
+                LocalDateTime settledAt) {
+            this(transactionId, rail, amount, settledAt, null);
+        }
 
         public static SettlementEntry fromTransaction(
                 Transacao transacao,
@@ -372,7 +404,8 @@ public class LedgerSettlementEventPublisher {
                     Long.toString(transacao.getId()),
                     rail,
                     transacao.getValor(),
-                    transacao.getCriadoEm());
+                    transacao.getCriadoEm(),
+                    transacao.getRiskAssessmentDigest());
         }
 
         public Map<String, Object> asMap() {
@@ -381,6 +414,9 @@ public class LedgerSettlementEventPublisher {
             result.put("rail", rail);
             result.put("amount", amount == null ? null : amount.toPlainString());
             result.put("settled_at", settledAt == null ? null : settledAt.toString());
+            if (riskAssessmentDigest != null) {
+                result.put("risk_assessment_digest", riskAssessmentDigest);
+            }
             return Collections.unmodifiableMap(result);
         }
     }
