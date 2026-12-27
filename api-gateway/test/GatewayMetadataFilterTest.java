@@ -103,6 +103,33 @@ class GatewayMetadataFilterTest {
     }
 
     @Test
+    void naoArmazenaFeedMobileComHistoricoDeDevolucoes() {
+        GatewayMetadataFilter.GatewayRequestMetrics metrics =
+                new GatewayMetadataFilter.GatewayRequestMetrics(4);
+        GatewayMetadataFilter filter = new GatewayMetadataFilter(
+                metrics);
+        MockServerWebExchange exchange = exchangeWithTrace(null);
+        exchange.getAttributes().put(
+                ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR,
+                route("mobile-bff"));
+
+        filter.filter(exchange, forwarded -> {
+            forwarded.getResponse().setStatusCode(HttpStatus.OK);
+            return forwarded.getResponse().setComplete();
+        }).block(TIMEOUT);
+
+        assertEquals(
+                "no-store",
+                exchange.getResponse().getHeaders().getFirst("Cache-Control"));
+        assertEquals(
+                "no-cache",
+                exchange.getResponse().getHeaders().getFirst("Pragma"));
+        assertEquals(
+                1,
+                metrics.snapshotFor("mobile-bff").successCount());
+    }
+
+    @Test
     void agregaResultadosESeparaFalhasErrosECancelamentos() {
         GatewayMetadataFilter.GatewayRequestMetrics metrics =
                 new GatewayMetadataFilter.GatewayRequestMetrics(4);
@@ -161,4 +188,5 @@ class GatewayMetadataFilterTest {
                 .predicate(exchange -> true)
                 .build();
     }
+
 }
