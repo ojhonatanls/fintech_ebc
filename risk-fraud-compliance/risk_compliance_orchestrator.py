@@ -51,6 +51,8 @@ class RiskAssessment:
     reason: DecisionReason
     factors: tuple[str, ...]
     alert_types: tuple[str, ...]
+    assessment_digest: str | None = None
+    assessment_amount: Decimal | None = None
 
     @property
     def requires_manual_review(self) -> bool:
@@ -61,7 +63,7 @@ class RiskAssessment:
         return self.decision is FinalDecision.DECLINE
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        result = {
             "transactionId": self.transaction_id,
             "decision": self.decision.value,
             "score": self.score,
@@ -70,6 +72,11 @@ class RiskAssessment:
             "alertTypes": list(self.alert_types),
             "requiresManualReview": self.requires_manual_review,
         }
+        if self.assessment_digest is not None:
+            result["assessmentDigest"] = self.assessment_digest
+        if self.assessment_amount is not None:
+            result["assessmentAmount"] = format(self.assessment_amount, ".2f")
+        return result
 
 
 @dataclass(frozen=True)
@@ -279,6 +286,23 @@ class RiskComplianceOrchestrator:
         factors = tuple(sorted(set(fraud_result.factors) | {
             f"AML_{alert_type}" for alert_type in alert_types
         }))
+        assessment = {
+            "transactionId": fraud_result.transaction_id,
+            "assessmentAmount": format(case.transaction.amount, ".2f"),
+            "decision": decision.value,
+            "score": score,
+            "reason": reason.value,
+            "factors": factors,
+            "alertTypes": alert_types,
+        }
+        assessment_digest = hashlib.sha256(
+            json.dumps(
+                assessment,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         return RiskAssessment(
             fraud_result.transaction_id,
             decision,
@@ -286,6 +310,8 @@ class RiskComplianceOrchestrator:
             reason,
             factors,
             alert_types,
+            assessment_digest,
+            case.transaction.amount,
         )
 
     def _decision(
@@ -330,6 +356,7 @@ class RiskComplianceOrchestrator:
                 "reason": assessment.reason.value,
                 "factors": assessment.factors,
                 "alert_types": assessment.alert_types,
+                "assessment_digest": assessment.assessment_digest,
             }
             for assessment in assessments
         ]
