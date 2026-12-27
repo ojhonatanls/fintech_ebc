@@ -8,6 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable
+from zoneinfo import ZoneInfo
 
 
 SCHEMA_VERSION = "1.0"
@@ -17,6 +18,16 @@ MAXIMUM_EVENT_LENGTH = 16_384
 _BATCH_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 _TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}")
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
+_PIX_MED_EVENT_TYPE = "PIX_MED_REFUND_STATUS_V1"
+_PIX_MED_BATCH_EVENT_TYPE = "PIX_MED_REFUND_EVIDENCE_BATCH_V1"
+_BRAZIL_ZONE = ZoneInfo("America/Sao_Paulo")
+_PIX_MED_TRANSITIONS = {
+    "ACCEPTED": {"PROCESSING", "REJECTED", "COMPLETED"},
+    "PROCESSING": {"REJECTED", "COMPLETED"},
+    "REJECTED": set(),
+    "COMPLETED": set(),
+}
+_PIX_MED_SEQUENCE = {"ACCEPTED": 1, "PROCESSING": 2, "REJECTED": 3, "COMPLETED": 3}
 _LOCAL_DATE_TIME_PATTERN = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
     r"(?::[0-9]{2}(?:\.[0-9]{1,9})?)?"
@@ -120,11 +131,185 @@ class SettlementBatch:
         }
 
 
+@dataclass(frozen=True)
+class PixMedEvidenceEntry:
+    event: dict[str, Any]
+    refund_id: str
+    status_sequence: int
+    status: str
+    source_digest: str
+
+
+@dataclass(frozen=True)
+class PixMedEvidenceBatch:
+    batch_id: str
+    reference_date: str
+    events: tuple[PixMedEvidenceEntry, ...]
+    refund_count: int
+    source_digest: str
+    object_sha256: str
+    object_key: str
+    content: bytes
+
+    def manifest(self) -> dict[str, Any]:
+        return {
+            "schemaVersion": SCHEMA_VERSION,
+            "eventType": _PIX_MED_BATCH_EVENT_TYPE,
+            "batch_id": self.batch_id,
+            "reference_date": self.reference_date,
+            "statusEventCount": len(self.events),
+            "refundCount": self.refund_count,
+            "retentionScope": "PIX_MED_CASE_EVIDENCE",
+            "sourceDigest": self.source_digest,
+            "objectSha256": self.object_sha256,
+            "objectKey": self.object_key,
+        }
+
+
 def _require_text(payload: dict[str, Any], field: str, line_number: int) -> str:
     value = payload.get(field)
     if not isinstance(value, str) or not value:
         raise SettlementBatchError(f"Line {line_number}: invalid {field}")
     return value
+
+
+def _pix_med_digest(
+    event: dict[str, Any],
+    payload: dict[str, Any],
+    channels: list[str],
+    priority: str,
+) -> str:
+    values = (
+        event["schemaVersion"], event["eventType"], event["notificationId"],
+        event["recipientId"], ",".join(channels), priority, payload["event"],
+        payload["transactionId"], payload["refundId"], payload["amount"],
+        payload["status"], payload["reason"],
+        "" if payload["protocol"] is None else payload["protocol"],
+        payload["processedAt"],
+    )
+    return hashlib.sha256(
+        "".join(f"{len(value.encode('utf-8'))}:{value}\n" for value in values).encode("utf-8")
+    ).hexdigest()
+
+
+def _parse_pix_med_entry(
+    line: str,
+    line_number: int,
+    expected_date: str,
+) -> PixMedEvidenceEntry:
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise SettlementBatchError(f"Line {line_number}: invalid JSON") from error
+    envelope_fields = {
+        "schemaVersion",
+        "eventType",
+        "notificationId",
+        "recipientId",
+        "channels",
+        "priority",
+        "sourceDigest",
+        "payload",
+    }
+    if not isinstance(event, dict) or not envelope_fields.issubset(event):
+        raise SettlementBatchError(f"Line {line_number}: PIX MED envelope is incomplete")
+    if event["schemaVersion"] != SCHEMA_VERSION:
+        raise SettlementBatchError(f"Line {line_number}: unsupported schema version")
+    if event["eventType"] != _PIX_MED_EVENT_TYPE:
+        raise SettlementBatchError(f"Line {line_number}: unsupported event type")
+    if any(
+        not isinstance(event[field], str) or not event[field].strip()
+        for field in ("notificationId", "recipientId", "priority")
+    ):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED envelope")
+    channels = event["channels"]
+    if (
+        not isinstance(channels, list)
+        or any(not isinstance(channel, str) or not channel for channel in channels)
+        or len(channels) != len(set(channels))
+    ):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED channels")
+    payload = event["payload"]
+    payload_fields = {
+        "event",
+        "transactionId",
+        "refundId",
+        "amount",
+        "status",
+        "reason",
+        "protocol",
+        "processedAt",
+    }
+    if not isinstance(payload, dict) or not payload_fields.issubset(payload):
+        raise SettlementBatchError(f"Line {line_number}: PIX MED payload is incomplete")
+    if payload["event"] != "PIX_MED_REFUND_STATUS":
+        raise SettlementBatchError(f"Line {line_number}: unsupported PIX MED payload")
+    for field in (
+        "transactionId",
+        "refundId",
+        "amount",
+        "status",
+        "reason",
+        "processedAt",
+    ):
+        if not isinstance(payload[field], str) or not payload[field].strip():
+            raise SettlementBatchError(f"Line {line_number}: invalid PIX MED {field}")
+    refund_id = payload["refundId"]
+    if event["notificationId"] != f"pix-med-refund:{refund_id}":
+        raise SettlementBatchError(f"Line {line_number}: mismatched notification ID")
+    if payload["status"] not in _PIX_MED_TRANSITIONS:
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED status")
+    if payload["reason"] not in {"FRAUD", "OPERATIONAL_FAILURE"}:
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED reason")
+    protocol = payload["protocol"]
+    if protocol is not None and (
+        not isinstance(protocol, str)
+        or protocol != protocol.strip()
+        or len(protocol) > 128
+    ):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED protocol")
+    try:
+        amount = Decimal(payload["amount"])
+    except InvalidOperation as error:
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED amount") from error
+    if (
+        not amount.is_finite()
+        or amount <= 0
+        or amount.as_tuple().exponent != -2
+        or format(amount, "f") != payload["amount"]
+    ):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED amount")
+    try:
+        processed_at = datetime.fromisoformat(payload["processedAt"].replace("Z", "+00:00"))
+    except ValueError as error:
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED processedAt") from error
+    if processed_at.tzinfo is None:
+        raise SettlementBatchError(f"Line {line_number}: PIX MED processedAt requires timezone")
+    if processed_at.astimezone(_BRAZIL_ZONE).date().isoformat() != expected_date:
+        raise SettlementBatchError(f"Line {line_number}: PIX MED event is outside reference_date")
+    expected_sequence = _PIX_MED_SEQUENCE[payload["status"]]
+    status_sequence = event.get("statusSequence", expected_sequence)
+    if (
+        isinstance(status_sequence, bool)
+        or not isinstance(status_sequence, int)
+        or status_sequence != expected_sequence
+    ):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED statusSequence")
+    source_digest = event["sourceDigest"]
+    if not isinstance(source_digest, str) or not _DIGEST_PATTERN.fullmatch(source_digest):
+        raise SettlementBatchError(f"Line {line_number}: invalid PIX MED sourceDigest")
+    if not hmac.compare_digest(
+        source_digest,
+        _pix_med_digest(event, payload, channels, event["priority"]),
+    ):
+        raise SettlementBatchError(f"Line {line_number}: PIX MED sourceDigest mismatch")
+    return PixMedEvidenceEntry(
+        event=event,
+        refund_id=refund_id,
+        status_sequence=status_sequence,
+        status=payload["status"],
+        source_digest=source_digest,
+    )
 
 
 def _parse_entry(line: str, line_number: int, expected_date: str) -> SettlementEntry:
@@ -208,6 +393,104 @@ def _parse_entry(line: str, line_number: int, expected_date: str) -> SettlementE
     if not hmac.compare_digest(source_digest, expected_digest):
         raise SettlementBatchError(f"Line {line_number}: sourceDigest mismatch")
     return entry
+
+
+def prepare_pix_med_evidence_batch(
+    lines: Iterable[str],
+    batch_id: str,
+    reference_date: str,
+    expected_source_digest: str | None = None,
+) -> PixMedEvidenceBatch:
+    if not isinstance(batch_id, str) or not _BATCH_ID_PATTERN.fullmatch(batch_id):
+        raise SettlementBatchError("Invalid batch_id")
+    try:
+        parsed_reference_date = date.fromisoformat(reference_date)
+    except (TypeError, ValueError) as error:
+        raise SettlementBatchError("Invalid reference_date") from error
+    if parsed_reference_date.isoformat() != reference_date:
+        raise SettlementBatchError("Invalid reference_date")
+    if expected_source_digest is not None and (
+        not isinstance(expected_source_digest, str)
+        or not _DIGEST_PATTERN.fullmatch(expected_source_digest)
+    ):
+        raise SettlementBatchError("Invalid expected_source_digest")
+
+    entries: list[PixMedEvidenceEntry] = []
+    seen_digests: set[str] = set()
+    histories: dict[str, list[PixMedEvidenceEntry]] = {}
+    identities: dict[str, tuple[str, str, str, str, str | None]] = {}
+    for line_number, line in enumerate(lines, start=1):
+        if not isinstance(line, str):
+            raise SettlementBatchError(f"Line {line_number}: input must contain text lines")
+        if not line.strip():
+            continue
+        if len(line) > MAXIMUM_EVENT_LENGTH:
+            raise SettlementBatchError(f"Line {line_number}: event line exceeds size limit")
+        entry = _parse_pix_med_entry(line, line_number, reference_date)
+        if entry.source_digest in seen_digests:
+            continue
+        if len(entries) >= MAXIMUM_BATCH_SIZE:
+            raise SettlementBatchError("Batch exceeds the 50000 event limit")
+        event = entry.event
+        payload = event["payload"]
+        identity = (
+            payload["transactionId"],
+            event["recipientId"],
+            payload["amount"],
+            payload["reason"],
+            payload["protocol"],
+        )
+        if entry.refund_id in identities and identities[entry.refund_id] != identity:
+            raise SettlementBatchError("PIX MED history changes refund identity")
+        history = histories.setdefault(entry.refund_id, [])
+        if any(previous.status_sequence == entry.status_sequence for previous in history):
+            raise SettlementBatchError("PIX MED history conflicts at the same sequence")
+        identities[entry.refund_id] = identity
+        history.append(entry)
+        entries.append(entry)
+        seen_digests.add(entry.source_digest)
+    if not entries:
+        raise SettlementBatchError("Batch must contain at least one PIX MED event")
+
+    for history in histories.values():
+        history.sort(key=lambda entry: entry.status_sequence)
+        previous_status = None
+        for entry in history:
+            if (
+                previous_status is not None
+                and entry.status not in _PIX_MED_TRANSITIONS[previous_status]
+            ):
+                raise SettlementBatchError("PIX MED status history is not monotonic")
+            previous_status = entry.status
+    ordered_entries = tuple(sorted(
+        entries,
+        key=lambda entry: (entry.refund_id, entry.status_sequence),
+    ))
+    source_digest = hashlib.sha256(
+        "\n".join(entry.source_digest for entry in ordered_entries).encode("utf-8")
+    ).hexdigest()
+    if expected_source_digest is not None and not hmac.compare_digest(
+        expected_source_digest, source_digest
+    ):
+        raise SettlementBatchError("Batch sourceDigest mismatch")
+    content = "".join(
+        json.dumps(entry.event, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        + "\n"
+        for entry in ordered_entries
+    ).encode("utf-8")
+    object_sha256 = hashlib.sha256(content).hexdigest()
+    object_key = f"settlements/pix-med/reference_date={reference_date}/batch={batch_id}/"
+    object_key += f"{object_sha256}.jsonl"
+    return PixMedEvidenceBatch(
+        batch_id=batch_id,
+        reference_date=reference_date,
+        events=ordered_entries,
+        refund_count=len(histories),
+        source_digest=source_digest,
+        object_sha256=object_sha256,
+        object_key=object_key,
+        content=content,
+    )
 
 
 def prepare_settlement_batch(
@@ -315,17 +598,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-id", required=True)
     parser.add_argument("--reference-date", required=True)
     parser.add_argument("--expected-source-digest")
+    parser.add_argument(
+        "--event-family",
+        choices=("settlement", "pix-med"),
+        default="settlement",
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("source", type=Path)
     arguments = parser.parse_args(argv)
     try:
         with arguments.source.open(encoding="utf-8") as source:
-            batch = prepare_settlement_batch(
-                source,
-                batch_id=arguments.batch_id,
-                reference_date=arguments.reference_date,
-                expected_source_digest=arguments.expected_source_digest,
-            )
+            if arguments.event_family == "pix-med":
+                batch = prepare_pix_med_evidence_batch(
+                    source,
+                    batch_id=arguments.batch_id,
+                    reference_date=arguments.reference_date,
+                    expected_source_digest=arguments.expected_source_digest,
+                )
+            else:
+                batch = prepare_settlement_batch(
+                    source,
+                    batch_id=arguments.batch_id,
+                    reference_date=arguments.reference_date,
+                    expected_source_digest=arguments.expected_source_digest,
+                )
         object_path = arguments.output_dir.joinpath(*batch.object_key.split("/"))
         manifest_path = object_path.with_name(object_path.name + ".manifest.json")
         object_path.parent.mkdir(parents=True, exist_ok=True)
