@@ -1,7 +1,11 @@
 import unittest
 from pathlib import Path
 
-from datomic.validate_schema import SchemaValidationError, validate_schema
+from datomic.validate_schema import (
+    SchemaValidationError,
+    parse_schema,
+    validate_schema,
+)
 
 
 SCHEMA_FILE = Path(__file__).resolve().parents[1] / "schema" / "transactions.dtm"
@@ -44,7 +48,7 @@ class DatomicSchemaValidationTests(unittest.TestCase):
     def test_validates_the_repository_schema_and_contract_counts(self):
         result = validate_schema(SCHEMA_FILE.read_text(encoding="utf-8"))
 
-        self.assertEqual(49, result["attributeCount"])
+        self.assertEqual(51, result["attributeCount"])
         self.assertGreater(result["indexedCount"], 10)
         self.assertEqual(5, result["referenceCount"])
         self.assertEqual(7, result["uniqueCount"])
@@ -114,10 +118,25 @@ class DatomicSchemaValidationTests(unittest.TestCase):
         source = SCHEMA_FILE.read_text(encoding="utf-8")
         result = validate_schema(source)
 
-        self.assertEqual(49, result["attributeCount"])
+        self.assertEqual(51, result["attributeCount"])
         self.assertIn(":transaction/chave-idempotencia", result["identities"])
         self.assertIn(":transaction/reversal-of", result["identities"])
         self.assertIn(":event/source-digest", result["identities"])
+        self.assertIn(":transaction/card-authorization-status", result["identities"])
+        self.assertIn(":transaction/risk-assessment-digest", result["identities"])
+
+    def test_card_risk_provenance_fields_are_indexed_strings(self):
+        attributes = {
+            item[":db/ident"]: item
+            for item in parse_schema(SCHEMA_FILE.read_text(encoding="utf-8"))
+        }
+
+        for ident in (
+            ":transaction/card-authorization-status",
+            ":transaction/risk-assessment-digest",
+        ):
+            self.assertEqual(":db.type/string", attributes[ident][":db/valueType"])
+            self.assertTrue(attributes[ident][":db/index"])
 
     def test_handles_large_schema_batches(self):
         source = valid_schema()
