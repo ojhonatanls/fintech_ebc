@@ -37,6 +37,9 @@ public class LedgerSettlementReconciliationLine {
     @Column(name = "observed_rail", length = 16)
     private String observedRail;
 
+    @Column(name = "risk_assessment_digest", length = 64)
+    private String riskAssessmentDigest;
+
     @Column(name = "expected_amount", precision = 18, scale = 2)
     private BigDecimal expectedAmount;
 
@@ -62,6 +65,10 @@ public class LedgerSettlementReconciliationLine {
     public void setExpectedRail(String expectedRail) { this.expectedRail = expectedRail; }
     public String getObservedRail() { return observedRail; }
     public void setObservedRail(String observedRail) { this.observedRail = observedRail; }
+    public String getRiskAssessmentDigest() { return riskAssessmentDigest; }
+    public void setRiskAssessmentDigest(String riskAssessmentDigest) {
+        this.riskAssessmentDigest = riskAssessmentDigest;
+    }
     public BigDecimal getExpectedAmount() { return expectedAmount; }
     public void setExpectedAmount(BigDecimal expectedAmount) { this.expectedAmount = expectedAmount; }
     public BigDecimal getObservedAmount() { return observedAmount; }
