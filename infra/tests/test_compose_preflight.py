@@ -45,10 +45,35 @@ def valid_compose_config():
                     "DB_PASSWORD": "never-display-this",
                     "JWT_SECRET": "also-never-display-this",
                 }),
-            "api-gateway": service(depends_on={"core": {"condition": "service_started"}}),
+            "api-gateway": service(
+                depends_on={
+                    "core": {"condition": "service_started"},
+                    "shard-router": {"condition": "service_healthy"},
+                },
+                environment={
+                    "EBC_SHARDS_ROUTING_ENABLED": "true",
+                    "EBC_SHARDS_ROUTER_URI": "http://shard-router:8090",
+                }),
             "bff-mobile": service(depends_on={"core": {"condition": "service_started"}}),
             "worker-notificacao": service(
-                depends_on={"kafka": {"condition": "service_healthy"}}),
+                depends_on={
+                    "kafka": {"condition": "service_healthy"},
+                    "mailpit": {"condition": "service_started"},
+                },
+                environment={
+                    "KAFKA_BOOTSTRAP_SERVERS": "kafka:29092",
+                    "KAFKA_CONSUMER_GROUP": "ebc-notification-worker",
+                    "KAFKA_NOTIFICATION_TOPIC": "ebc-notificacoes",
+                    "SMTP_AUTH": "false",
+                    "SMTP_FROM": "no-reply@ebc.local",
+                    "SMTP_HOST": "mailpit",
+                    "SMTP_PORT": "1025",
+                    "SMTP_STARTTLS": "false",
+                }),
+            "mailpit": service(),
+            "shard-router": service(
+                environment={"EBC_SHARD_NODES": "shard-primary=postgres:5432"},
+                healthcheck={"test": ["CMD", "python", "-c", "health"]}),
             "web-app": service(
                 [loopback_port(3000)],
                 depends_on={"api-gateway": {"condition": "service_started"}}),
@@ -84,9 +109,11 @@ class ComposePreflightValidationTests(unittest.TestCase):
     def test_returns_service_and_loopback_port_summary_without_environment_values(self):
         result = validate_compose(valid_compose_config())
 
-        self.assertEqual(11, result["serviceCount"])
+        self.assertEqual(13, result["serviceCount"])
         self.assertIn("dynamodb-local", result["services"])
         self.assertIn("session-events-worker", result["services"])
+        self.assertIn("shard-router", result["services"])
+        self.assertIn("worker-notificacao", result["services"])
         self.assertIn("postgres:5433/tcp", result["publishedPorts"])
         self.assertNotIn("never-display-this", json.dumps(result))
         self.assertNotIn("also-never-display-this", json.dumps(result))
@@ -101,7 +128,7 @@ class ComposePreflightValidationTests(unittest.TestCase):
 
         result = validate_compose(config)
 
-        self.assertEqual(5011, result["serviceCount"])
+        self.assertEqual(5013, result["serviceCount"])
         self.assertIn("load-worker-4999", result["services"])
 
     def test_rejects_missing_required_service(self):
@@ -210,6 +237,65 @@ class ComposePreflightValidationTests(unittest.TestCase):
         config = valid_compose_config()
         del config["services"]["session-events-worker"]["environment"]["KAFKA_SESSION_TOPIC"]
         with self.assertRaisesRegex(ComposePreflightError, "KAFKA_SESSION_TOPIC"):
+            validate_compose(config)
+
+    def test_gateway_waits_for_router_before_enabling_financial_routing(self):
+        config = valid_compose_config()
+        config["services"]["api-gateway"]["depends_on"]["shard-router"] = {
+            "condition": "service_started"
+        }
+
+        with self.assertRaisesRegex(ComposePreflightError, "wait for shard-router health"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        config["services"]["api-gateway"]["environment"]["EBC_SHARDS_ROUTING_ENABLED"] = "false"
+
+        with self.assertRaisesRegex(ComposePreflightError, "routing must be enabled"):
+            validate_compose(config)
+
+    def test_shard_router_requires_nodes_and_a_health_check(self):
+        config = valid_compose_config()
+        config["services"]["shard-router"]["environment"]["EBC_SHARD_NODES"] = " "
+
+        with self.assertRaisesRegex(ComposePreflightError, "EBC_SHARD_NODES"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        del config["services"]["shard-router"]["healthcheck"]
+
+        with self.assertRaisesRegex(ComposePreflightError, "health check"):
+            validate_compose(config)
+
+    def test_notification_worker_waits_for_kafka_and_local_mailpit(self):
+        config = valid_compose_config()
+        config["services"]["worker-notificacao"]["depends_on"]["kafka"] = {
+            "condition": "service_started"
+        }
+
+        with self.assertRaisesRegex(ComposePreflightError, "wait for Kafka health"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        config["services"]["worker-notificacao"]["depends_on"]["mailpit"] = {
+            "condition": "service_healthy"
+        }
+
+        with self.assertRaisesRegex(ComposePreflightError, "wait for Mailpit startup"):
+            validate_compose(config)
+
+    def test_notification_worker_requires_complete_internal_runtime_configuration(self):
+        config = valid_compose_config()
+        del config["services"]["worker-notificacao"]["environment"]["KAFKA_NOTIFICATION_TOPIC"]
+
+        with self.assertRaisesRegex(
+                ComposePreflightError, "KAFKA_NOTIFICATION_TOPIC"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        config["services"]["worker-notificacao"]["environment"]["SMTP_PORT"] = "70000"
+
+        with self.assertRaisesRegex(ComposePreflightError, "SMTP_PORT"):
             validate_compose(config)
 
     def test_rejects_non_object_compose_service_maps(self):
