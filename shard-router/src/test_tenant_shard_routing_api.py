@@ -23,6 +23,22 @@ class RoutingPool:
 
 
 class TenantShardRoutingApiTest(unittest.TestCase):
+    def test_health_endpoint_reports_ready_without_exposing_topology(self):
+        api = self.api()
+
+        status, payload = self.request(api, "GET", "/health", b"")
+
+        self.assertEqual("200 OK", status)
+        self.assertEqual({"status": "UP"}, payload)
+
+    def test_health_endpoint_rejects_non_get_methods(self):
+        api = self.api()
+
+        status, payload = self.request(api, "POST", "/health", b"{}")
+
+        self.assertEqual("405 Method Not Allowed", status)
+        self.assertEqual("method_not_allowed", payload["error"])
+
     def test_decision_digest_matches_java_gateway_contract(self):
         ring = ConsistentHashRing(replicas=16)
         for index in range(7):
