@@ -59,6 +59,8 @@
                         <configuration>
                             <sources>
                                 <source>${project.basedir}/../dynamodb/src/main/java</source>
+                                <source>${project.basedir}/../alexandria-observability/src/main/java</source>
+                                <source>${project.basedir}/../server-driven-ui/src</source>
                             </sources>
                         </configuration>
                     </execution>
