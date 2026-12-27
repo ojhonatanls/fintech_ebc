@@ -89,6 +89,7 @@ class EbcBankApiTest {
                       "valor":-20.25,
                       "tipo":"PIX",
                       "descricao":"Pix recebido",
+                      "status":"CONCLUIDA",
                       "criadaEm":"2026-12-07T09:00:00"
                     }
                   ]
@@ -105,7 +106,65 @@ class EbcBankApiTest {
                 listOf("Agencia 0001 · Conta 12345 · R$ 120.50"),
                 feed.accounts,
             )
-            assertEquals(listOf("Pix recebido · R$ -20.25"), feed.transactions)
+            assertEquals(
+                listOf("Pix recebido · Status: CONCLUIDA · R$ -20.25"),
+                feed.transactions,
+            )
+        }
+    }
+
+    @Test
+    fun loadsLegacyTransactionsWithoutStatus() {
+        withServer({ exchange ->
+            respond(
+                exchange,
+                200,
+                """
+                {
+                  "saldoTotal":1.00,
+                  "contas":[
+                    {"contaId":9,"numero":"12345","agencia":"0001","saldo":1.00,"status":"ATIVA"}
+                  ],
+                  "ultimasTransacoes":[
+                    {"transacaoId":92,"contaId":9,"valor":1.00,
+                     "tipo":"CARTAO","descricao":"Compra","criadaEm":"2026-12-07T09:00:00"}
+                  ]
+                }
+                """.trimIndent(),
+            )
+        }) { baseUrl ->
+            val feed = runBlocking { EbcBankApi(baseUrl).loadFeed("session-token") }
+
+            assertEquals(listOf("Compra · R$ 1.00"), feed.transactions)
+        }
+    }
+
+    @Test
+    fun acceptsNullStatusAndLegacyExtraFields() {
+        withServer({ exchange ->
+            respond(
+                exchange,
+                200,
+                """
+                {
+                  "saldoTotal":0.01,
+                  "contractRevision":"legacy-v1",
+                  "contas":[
+                    {"contaId":9,"numero":"12345","agencia":"0001","saldo":0.01,"status":"ATIVA"}
+                  ],
+                  "ultimasTransacoes":[
+                    {"transacaoId":93,"contaId":9,"valor":0.01,
+                     "tipo":"CARTAO","descricao":"Compra","status":null,
+                     "criadaEm":"2026-12-07T09:00:00","legacyReference":null}
+                  ]
+                }
+                """.trimIndent(),
+            )
+        }) { baseUrl ->
+            val feed = runBlocking { EbcBankApi(baseUrl).loadFeed("session-token") }
+
+            assertEquals("0.01", feed.balance)
+            assertEquals(listOf("Compra · R$ 0.01"), feed.transactions)
         }
     }
 
