@@ -9,11 +9,13 @@ public record MobileFeedResponse(
         Instant geradoEm,
         BigDecimal saldoTotal,
         List<ContaResumo> contas,
-        List<TransacaoResumo> ultimasTransacoes) {
+        List<TransacaoResumo> ultimasTransacoes,
+        List<PixDevolucaoResumo> pixDevolucoes) {
 
     public MobileFeedResponse {
         contas = List.copyOf(contas);
         ultimasTransacoes = List.copyOf(ultimasTransacoes);
+        pixDevolucoes = List.copyOf(pixDevolucoes);
     }
 
     public record ContaResumo(
@@ -30,6 +32,15 @@ public record MobileFeedResponse(
             BigDecimal valor,
             String tipo,
             String descricao,
+            LocalDateTime criadaEm) {
+    }
+
+    public record PixDevolucaoResumo(
+            String refundId,
+            Long transacaoOriginalId,
+            Long transacaoDevolucaoId,
+            BigDecimal valor,
+            String status,
             LocalDateTime criadaEm) {
     }
 }
