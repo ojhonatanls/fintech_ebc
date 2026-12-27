@@ -148,4 +148,26 @@ class TransactionMetricsAggregatorTest {
                         new BigDecimal("0.01"),
                         WINDOW_END));
     }
+
+    @Test
+    void aggregatesSessionEventDeliveryOutcomesWithinTheRollingWindow() {
+        TransactionMetricsAggregator aggregator =
+                new TransactionMetricsAggregator(Duration.ofMinutes(1));
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.APPLIED,
+                WINDOW_END.minusSeconds(60));
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.DUPLICATE,
+                WINDOW_END);
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.STALE,
+                WINDOW_END.minusSeconds(61));
+
+        TransactionMetricsSnapshot snapshot = aggregator.snapshot(WINDOW_END);
+
+        assertAll(
+                () -> assertEquals(1, snapshot.sessionEventAppliedCount()),
+                () -> assertEquals(1, snapshot.sessionEventDuplicateCount()),
+                () -> assertEquals(0, snapshot.sessionEventStaleCount()));
+    }
 }
