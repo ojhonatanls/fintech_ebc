@@ -13,7 +13,7 @@ from typing import Iterable, Mapping
 
 
 _CENT = Decimal("0.01")
-_SUPPORTED_RAILS = frozenset({"PIX", "TED", "BOLETO"})
+_SUPPORTED_RAILS = frozenset({"PIX", "TED", "BOLETO", "CARD"})
 _MAXIMUM_SETTLEMENT_BATCH_SIZE = 50_000
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}\Z")
@@ -35,6 +35,7 @@ class RegulatoryRecord:
     rail: str
     amount: Decimal
     status: str
+    risk_assessment_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,8 @@ class BacenReport:
     rails: tuple[RailAggregate, ...]
     source_digest: str
     reversed_count: int = 0
+    risk_assessment_count: int = 0
+    risk_assessment_digest: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         payload = {
@@ -72,6 +75,8 @@ class BacenReport:
             "reversedVolume": format(self.reversed_volume, ".2f"),
             "reversedCount": self.reversed_count,
             "sourceDigest": self.source_digest,
+            "riskAssessmentCount": self.risk_assessment_count,
+            "riskAssessmentDigest": self.risk_assessment_digest,
             "rails": [
                 {
                     "rail": aggregate.rail,
@@ -112,6 +117,8 @@ class BacenReport:
             "reversed_volume",
             "reversed_count",
             "source_digest",
+            "risk_assessment_count",
+            "risk_assessment_digest",
             "report_digest",
         ))
         for rail in self.rails:
@@ -125,6 +132,8 @@ class BacenReport:
                 format(rail.reversed_volume, ".2f"),
                 rail.reversed_count,
                 self.source_digest,
+                self.risk_assessment_count,
+                self.risk_assessment_digest or "",
                 report_digest,
             ))
         return output.getvalue()
@@ -143,6 +152,7 @@ class BacenRegulatoryETL:
         if settlement_events is None:
             raise ValueError("settlement_events are required")
 
+        settlement_rows = {}
         source_rows = []
         refund_events = defaultdict(list)
         for row_number, raw_event in enumerate(settlement_events, start=1):
@@ -150,16 +160,19 @@ class BacenRegulatoryETL:
             event_type = event.get("eventType")
             if event_type == "LEDGER_SETTLEMENT_V1":
                 self._validate_event_envelope(event, reference_date, row_number)
-                source_rows.append(self._decode_settlement_event(
-                    event, reference_date, row_number
-                ))
+                self._append_settlement_row(
+                    settlement_rows,
+                    self._decode_settlement_event(event, reference_date, row_number),
+                    row_number,
+                )
             elif event_type == "LEDGER_SETTLEMENT_BATCH_V1":
                 self._validate_event_envelope(event, reference_date, row_number)
-                source_rows.extend(
-                    self._decode_settlement_batch(
-                        event, reference_date, row_number
+                for transaction in self._decode_settlement_batch(
+                    event, reference_date, row_number
+                ):
+                    self._append_settlement_row(
+                        settlement_rows, transaction, row_number
                     )
-                )
             elif event_type == _PIX_MED_EVENT_TYPE:
                 self._validate_event_envelope(event, reference_date, row_number)
                 refund = self._decode_med_refund_event(
@@ -191,6 +204,7 @@ class BacenRegulatoryETL:
                     f"settlement event {row_number} has an unsupported event type"
                 )
 
+        source_rows.extend(settlement_rows.values())
         for refund_history in refund_events.values():
             prior_status = None
             latest = None
@@ -225,6 +239,22 @@ class BacenRegulatoryETL:
             generated_at,
         )
 
+    def _append_settlement_row(
+        self,
+        settlement_rows: dict[str, dict[str, object]],
+        transaction: dict[str, object],
+        row_number: int,
+    ) -> None:
+        transaction_id = transaction["transaction_id"]
+        previous = settlement_rows.get(transaction_id)
+        if previous is not None:
+            if previous != transaction:
+                raise ValueError(
+                    f"settlement event {row_number} changes a replayed transaction"
+                )
+            return
+        settlement_rows[transaction_id] = transaction
+
     def build_report(
         self,
         institution_code: str,
@@ -243,6 +273,21 @@ class BacenRegulatoryETL:
 
         records, source_digest = self._extract(source_rows, reference_date)
         aggregates = self._aggregate(records)
+        risk_records = sorted(
+            (
+                record for record in records
+                if record.risk_assessment_digest is not None
+            ),
+            key=lambda record: int(record.transaction_id),
+        )
+        risk_assessment_digest = None
+        if risk_records:
+            risk_assessment_digest = hashlib.sha256(
+                "\n".join(
+                    f"{record.transaction_id}|{record.risk_assessment_digest}"
+                    for record in risk_records
+                ).encode("utf-8")
+            ).hexdigest()
         settled_count = sum(item.settled_count for item in aggregates)
         settled_volume = sum((item.settled_volume for item in aggregates), Decimal("0.00"))
         reversed_volume = sum((item.reversed_volume for item in aggregates), Decimal("0.00"))
@@ -258,6 +303,8 @@ class BacenRegulatoryETL:
             aggregates,
             source_digest,
             reversed_count,
+            len(risk_records),
+            risk_assessment_digest,
         )
 
     def _event_mapping(
@@ -546,12 +593,24 @@ class BacenRegulatoryETL:
         canonical = (
             f"{transaction_id}|{rail}|{raw_amount}|{settled_at_value}"
         )
+        risk_assessment_digest = event.get("risk_assessment_digest")
+        if risk_assessment_digest is not None:
+            if (
+                rail != "CARD"
+                or not isinstance(risk_assessment_digest, str)
+                or not _DIGEST_PATTERN.fullmatch(risk_assessment_digest)
+            ):
+                raise ValueError(
+                    f"settlement transaction {row_number} has an invalid risk digest"
+                )
+            canonical += f"|risk:{risk_assessment_digest}"
         return {
             "transaction_id": transaction_id,
             "occurred_at": settled_at.replace(tzinfo=timezone.utc),
             "rail": rail,
             "amount": raw_amount,
             "status": "SETTLED",
+            "risk_assessment_digest": risk_assessment_digest,
         }, canonical
 
     def _verify_settlement_digest(
@@ -674,18 +733,42 @@ class BacenRegulatoryETL:
             status = self._required_text(row.get("status"), "status").upper()
             if status not in {"SETTLED", "REVERSED", "PENDING", "REJECTED"}:
                 raise ValueError(f"source row {row_number} has an unsupported status")
+            risk_assessment_digest = row.get("risk_assessment_digest")
+            if risk_assessment_digest is not None:
+                if (
+                    rail != "CARD"
+                    or not isinstance(risk_assessment_digest, str)
+                    or not _DIGEST_PATTERN.fullmatch(risk_assessment_digest)
+                ):
+                    raise ValueError(
+                        f"source row {row_number} has an invalid risk digest"
+                    )
 
             record = RegulatoryRecord(
-                transaction_id, occurred_at, rail, amount, status
+                transaction_id,
+                occurred_at,
+                rail,
+                amount,
+                status,
+                risk_assessment_digest,
             )
             normalized.append(record)
-            digest.update(json.dumps({
+            canonical_record = {
                 "transaction_id": record.transaction_id,
                 "occurred_at": record.occurred_at.isoformat(),
                 "rail": record.rail,
                 "amount": format(record.amount, ".2f"),
                 "status": record.status,
-            }, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+            }
+            if record.risk_assessment_digest is not None:
+                canonical_record["risk_assessment_digest"] = (
+                    record.risk_assessment_digest
+                )
+            digest.update(json.dumps(
+                canonical_record,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8"))
             digest.update(b"\n")
         return tuple(normalized), digest.hexdigest()
 
