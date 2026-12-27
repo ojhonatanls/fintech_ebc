@@ -33,8 +33,11 @@ def settlement_event(
     amount: str = "10.25",
     rail: str = "PIX",
     settled_at: str = "2026-12-07T10:15:30",
+    risk_assessment_digest: str | None = None,
 ) -> dict[str, str]:
     canonical = f"{transaction_id}|{rail}|{amount}|{settled_at}"
+    if risk_assessment_digest is not None:
+        canonical += f"|{risk_assessment_digest}"
     return {
         "schemaVersion": "1.0",
         "eventType": "LEDGER_SETTLEMENT_V1",
@@ -44,6 +47,11 @@ def settlement_event(
         "settled_at": settled_at,
         "reference_date": REFERENCE_DATE,
         "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        **(
+            {"riskAssessmentDigest": risk_assessment_digest}
+            if risk_assessment_digest is not None
+            else {}
+        ),
     }
 
 
@@ -157,6 +165,7 @@ class SettlementBatchTests(unittest.TestCase):
             [(rail.rail, rail.transaction_count, rail.settled_volume) for rail in batch.rails],
             [("PIX", 1, "10.25"), ("TED", 1, "7.50")],
         )
+        self.assertNotIn("retentionScope", manifest["rails"][0])
         self.assertEqual(manifest["sourceDigest"], expected_digest)
         self.assertEqual(
             batch.object_key,
@@ -204,6 +213,84 @@ class SettlementBatchTests(unittest.TestCase):
             with self.subTest(expected_message=expected_message):
                 with self.assertRaisesRegex(SettlementBatchError, expected_message):
                     prepare_settlement_batch(lines, "batch-1", REFERENCE_DATE)
+
+    def test_partitions_card_evidence_and_binds_risk_digest(self) -> None:
+        risk_digest = "a" * 64
+        batch = prepare_settlement_batch(
+            [
+                event_line(settlement_event(
+                    42,
+                    amount="0.01",
+                    rail="CARD",
+                    risk_assessment_digest=risk_digest,
+                ))
+            ],
+            batch_id="card-evidence-20261207",
+            reference_date=REFERENCE_DATE,
+        )
+        event = json.loads(batch.content)
+
+        self.assertEqual(risk_digest, event["riskAssessmentDigest"])
+        self.assertEqual(
+            "CARD_DISPUTE_EVIDENCE",
+            batch.rails[0].as_dict()["retentionScope"],
+        )
+        self.assertTrue(batch.object_key.startswith("settlements/card/"))
+        self.assertEqual(
+            event["sourceDigest"],
+            hashlib.sha256(batch.transactions[0].canonical_value().encode("utf-8")).hexdigest(),
+        )
+
+    def test_keeps_legacy_card_evidence_without_a_risk_digest(self) -> None:
+        event = json.loads(event_line(settlement_event(
+            43,
+            amount="0.01",
+            rail="CARD",
+        )))
+        event["riskAssessmentDigest"] = None
+
+        batch = prepare_settlement_batch(
+            [json.dumps(event)],
+            batch_id="card-legacy-20261207",
+            reference_date=REFERENCE_DATE,
+        )
+        stored_event = json.loads(batch.content)
+
+        self.assertEqual("0.01", batch.settled_volume)
+        self.assertEqual(
+            "CARD_DISPUTE_EVIDENCE",
+            batch.rails[0].as_dict()["retentionScope"],
+        )
+        self.assertNotIn("riskAssessmentDigest", stored_event)
+        self.assertTrue(batch.object_key.startswith("settlements/card/"))
+
+    def test_rejects_malformed_card_risk_digest_before_storage(self) -> None:
+        event = settlement_event(
+            44,
+            rail="CARD",
+            risk_assessment_digest="A" * 64,
+        )
+
+        with self.assertRaisesRegex(
+            SettlementBatchError,
+            "invalid riskAssessmentDigest",
+        ):
+            prepare_settlement_batch(
+                [event_line(event)],
+                batch_id="card-bad-digest-20261207",
+                reference_date=REFERENCE_DATE,
+            )
+
+    def test_keeps_card_settlements_out_of_mixed_retention_batches(self) -> None:
+        card = settlement_event(1, "1.00", "CARD")
+        pix = settlement_event(2, "1.00", "PIX")
+
+        with self.assertRaisesRegex(SettlementBatchError, "isolated for retention"):
+            prepare_settlement_batch(
+                [event_line(card), event_line(pix)],
+                "mixed-card-batch",
+                REFERENCE_DATE,
+            )
 
     def test_validates_batch_date_id_and_publisher_digest(self) -> None:
         line = event_line(settlement_event(1))
