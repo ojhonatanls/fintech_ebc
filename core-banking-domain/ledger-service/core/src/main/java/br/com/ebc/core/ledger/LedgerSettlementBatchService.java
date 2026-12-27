@@ -23,7 +23,11 @@ import java.util.Optional;
 public class LedgerSettlementBatchService {
 
     private static final ZoneId FUSO_LEDGER = ZoneId.of("America/Sao_Paulo");
-    private static final List<String> TIPOS_CONCILIAVEIS = List.of("PIX", "TRANSFERENCIA");
+    private static final List<String> TIPOS_CONCILIAVEIS = List.of(
+            "PIX",
+            "TRANSFERENCIA",
+            "COMPRA_CARTAO_CREDITO",
+            "COMPRA_CARTAO_DEBITO");
     private static final DateTimeFormatter SUFIXO_LOTE = DateTimeFormatter.BASIC_ISO_DATE;
 
     private final TransacaoRepository transacaoRepository;
@@ -112,6 +116,7 @@ public class LedgerSettlementBatchService {
             item.setRail(lancamento.rail());
             item.setAmount(lancamento.amount());
             item.setSettledAt(lancamento.settledAt());
+            item.setRiskAssessmentDigest(lancamento.riskAssessmentDigest());
             item.setStatus(LedgerSettlementBatchItem.INCLUSO);
             itens.add(item);
         }
@@ -129,6 +134,10 @@ public class LedgerSettlementBatchService {
         }
         if ("TRANSFERENCIA".equals(transacao.getTipo())) {
             return "TED";
+        }
+        if ("COMPRA_CARTAO_CREDITO".equals(transacao.getTipo())
+                || "COMPRA_CARTAO_DEBITO".equals(transacao.getTipo())) {
+            return "CARD";
         }
         throw new IllegalArgumentException(
                 "A modalidade da transação não pode ser conciliada.");
@@ -162,39 +171,65 @@ public class LedgerSettlementBatchService {
     private boolean possuiLancamentosEquilibrados(
             Transacao transacao,
             List<LancamentoContabil> lancamentos) {
-        if (transacao.getContaOrigemId() == null
-                || transacao.getContaDestinoId() == null
-                || transacao.getValor() == null
-                || lancamentos.size() != 2) {
+        if (transacao.getValor() == null || lancamentos.size() != 2) {
             return false;
         }
         BigDecimal totalDebitos = BigDecimal.ZERO;
         BigDecimal totalCreditos = BigDecimal.ZERO;
-        boolean debitoNaOrigem = false;
-        boolean creditoNoDestino = false;
+        LancamentoContabil debito = null;
+        LancamentoContabil credito = null;
         for (LancamentoContabil lancamento : lancamentos) {
-            if (lancamento.getContaId() == null
-                    || lancamento.getContaContabil() != null
-                    || lancamento.getValor() == null) {
+            if (lancamento.getValor() == null) {
                 return false;
             }
             if ("DEBITO".equals(lancamento.getLado())) {
                 totalDebitos = totalDebitos.add(lancamento.getValor());
-                debitoNaOrigem = transacao.getContaOrigemId().equals(
-                        lancamento.getContaId())
-                        && transacao.getValor().compareTo(lancamento.getValor()) == 0;
+                if (debito != null) {
+                    return false;
+                }
+                debito = lancamento;
             } else if ("CREDITO".equals(lancamento.getLado())) {
                 totalCreditos = totalCreditos.add(lancamento.getValor());
-                creditoNoDestino = transacao.getContaDestinoId().equals(
-                        lancamento.getContaId())
-                        && transacao.getValor().compareTo(lancamento.getValor()) == 0;
+                if (credito != null) {
+                    return false;
+                }
+                credito = lancamento;
             } else {
                 return false;
             }
         }
-        return debitoNaOrigem
-                && creditoNoDestino
-                && totalDebitos.compareTo(transacao.getValor()) == 0
-                && totalCreditos.compareTo(transacao.getValor()) == 0;
+        if (debito == null || credito == null
+                || totalDebitos.compareTo(transacao.getValor()) != 0
+                || totalCreditos.compareTo(transacao.getValor()) != 0
+                || debito.getValor().compareTo(transacao.getValor()) != 0
+                || credito.getValor().compareTo(transacao.getValor()) != 0) {
+            return false;
+        }
+        if ("COMPRA_CARTAO_CREDITO".equals(transacao.getTipo())) {
+            return transacao.getCartaoId() != null
+                    && transacao.getContaOrigemId() != null
+                    && debito.getContaId() == null
+                    && credito.getContaId() == null
+                    && debito.getContaContabil() != null
+                    && !debito.getContaContabil().isBlank()
+                    && credito.getContaContabil() != null
+                    && !credito.getContaContabil().isBlank()
+                    && !debito.getContaContabil().equals(credito.getContaContabil());
+        }
+        if ("COMPRA_CARTAO_DEBITO".equals(transacao.getTipo())) {
+            return transacao.getCartaoId() != null
+                    && transacao.getContaOrigemId() != null
+                    && transacao.getContaOrigemId().equals(debito.getContaId())
+                    && debito.getContaContabil() == null
+                    && credito.getContaId() == null
+                    && credito.getContaContabil() != null
+                    && !credito.getContaContabil().isBlank();
+        }
+        return transacao.getContaOrigemId() != null
+                && transacao.getContaDestinoId() != null
+                && transacao.getContaOrigemId().equals(debito.getContaId())
+                && debito.getContaContabil() == null
+                && transacao.getContaDestinoId().equals(credito.getContaId())
+                && credito.getContaContabil() == null;
     }
 }
