@@ -233,6 +233,7 @@ public class LedgerSettlementReconciliationService {
         }
         BigDecimal expectedVolume = reconciliationMoney(request.expectedVolume());
         BigDecimal observedVolume = reconciliationMoney(request.observedVolume());
+        validatePixMedEvidenceReference(request);
         String canonical = String.join("\n",
                 request.referenceDate().toString(),
                 request.submissionId().toString(),
@@ -241,6 +242,10 @@ public class LedgerSettlementReconciliationService {
                 expectedVolume.toPlainString(),
                 observedVolume.toPlainString(),
                 request.sourceDigest());
+        if (request.evidenceObjectKey() != null) {
+            canonical += "\n" + request.evidenceObjectKey()
+                    + "\n" + request.evidenceObjectSha256();
+        }
         String inputDigest = sha256(canonical);
         if (!inputDigest.equals(request.inputDigest())) {
             throw new BusinessException("Digest de entrada da conciliacao PIX MED invalido");
@@ -255,7 +260,8 @@ public class LedgerSettlementReconciliationService {
                         SELECT reconciliation_id, submission_id, reference_date,
                                expected_count, observed_count, expected_volume,
                                observed_volume, net_variance, source_digest,
-                               input_digest, status
+                               input_digest, status, evidence_object_key,
+                               evidence_object_sha256
                           FROM pix_med_refund_reconciliation
                          WHERE reference_date = ? AND submission_id = ?
                         """,
@@ -291,7 +297,9 @@ public class LedgerSettlementReconciliationService {
                         request.sourceDigest(),
                         inputDigest,
                         status,
-                        reconciled);
+                        reconciled,
+                        request.evidenceObjectKey(),
+                        request.evidenceObjectSha256());
         OutboxEvent event = outboxEventService.enfileirar(
                 "PIX_MED_REFUND_RECONCILIATION_V1",
                 Math.max(1L, reconciliationId.getLeastSignificantBits() & Long.MAX_VALUE),
@@ -304,8 +312,9 @@ public class LedgerSettlementReconciliationService {
                 INSERT INTO pix_med_refund_reconciliation (
                     reconciliation_id, reference_date, submission_id, input_digest,
                     source_digest, expected_count, observed_count, expected_volume,
-                    observed_volume, net_variance, status, outbox_event_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    observed_volume, net_variance, status, outbox_event_id,
+                    evidence_object_key, evidence_object_sha256, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 """,
                 reconciliationId,
                 request.referenceDate(),
@@ -318,12 +327,37 @@ public class LedgerSettlementReconciliationService {
                 observedVolume,
                 variance,
                 status,
-                event.getId());
+                event.getId(),
+                request.evidenceObjectKey(),
+                request.evidenceObjectSha256());
         if (inserted != 1) {
             throw new IllegalStateException(
                     "Resumo de conciliacao PIX MED nao foi persistido");
         }
         return response;
+    }
+
+    private void validatePixMedEvidenceReference(
+            PixMedRefundReconciliationRequest request) {
+        String objectKey = request.evidenceObjectKey();
+        String objectDigest = request.evidenceObjectSha256();
+        if (objectKey == null && objectDigest == null) {
+            return;
+        }
+        if (objectKey == null
+                || objectDigest == null
+                || !DIGEST_PATTERN.matcher(objectDigest).matches()) {
+            throw new BusinessException("Referencia de evidencia PIX MED invalida");
+        }
+        String prefix = "settlements/pix-med/reference_date="
+                + request.referenceDate() + "/batch=";
+        String suffix = "/" + objectDigest + ".jsonl";
+        String batchId = objectKey.startsWith(prefix) && objectKey.endsWith(suffix)
+                ? objectKey.substring(prefix.length(), objectKey.length() - suffix.length())
+                : "";
+        if (!BATCH_ID_PATTERN.matcher(batchId).matches()) {
+            throw new BusinessException("Objeto de evidencia PIX MED fora da particao");
+        }
     }
 
     private BigDecimal reconciliationMoney(BigDecimal value) {
@@ -353,7 +387,9 @@ public class LedgerSettlementReconciliationService {
                 result.getString("source_digest"),
                 result.getString("input_digest"),
                 status,
-                "RECONCILED".equals(status));
+                "RECONCILED".equals(status),
+                result.getString("evidence_object_key"),
+                result.getString("evidence_object_sha256"));
     }
 
     private void validarBatchId(String batchId) {
