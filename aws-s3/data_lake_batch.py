@@ -34,6 +34,7 @@ _EXPECTED_FIELDS = frozenset(
         "sourceDigest",
     }
 )
+_OPTIONAL_FIELDS = frozenset({"riskAssessmentDigest"})
 
 
 class SettlementBatchError(ValueError):
@@ -49,14 +50,18 @@ class SettlementEntry:
     settled_at: str
     reference_date: str
     source_digest: str
+    risk_assessment_digest: str | None = None
 
     def canonical_value(self) -> str:
-        return (
+        value = (
             f"{self.transaction_id}|{self.rail}|{self.amount_text}|{self.settled_at}"
         )
+        if self.risk_assessment_digest is not None:
+            value += f"|{self.risk_assessment_digest}"
+        return value
 
     def as_event(self) -> dict[str, str]:
-        return {
+        event = {
             "schemaVersion": SCHEMA_VERSION,
             "eventType": TRANSACTION_EVENT_TYPE,
             "transaction_id": self.transaction_id,
@@ -66,6 +71,9 @@ class SettlementEntry:
             "reference_date": self.reference_date,
             "sourceDigest": self.source_digest,
         }
+        if self.risk_assessment_digest is not None:
+            event["riskAssessmentDigest"] = self.risk_assessment_digest
+        return event
 
 
 @dataclass(frozen=True)
@@ -75,11 +83,14 @@ class RailSummary:
     settled_volume: str
 
     def as_dict(self) -> dict[str, str | int]:
-        return {
+        result = {
             "rail": self.rail,
             "transactionCount": self.transaction_count,
             "settledVolume": self.settled_volume,
         }
+        if self.rail == "CARD":
+            result["retentionScope"] = "CARD_DISPUTE_EVIDENCE"
+        return result
 
 
 @dataclass(frozen=True)
@@ -121,7 +132,11 @@ def _parse_entry(line: str, line_number: int, expected_date: str) -> SettlementE
         payload = json.loads(line)
     except json.JSONDecodeError as error:
         raise SettlementBatchError(f"Line {line_number}: invalid JSON") from error
-    if not isinstance(payload, dict) or set(payload) != _EXPECTED_FIELDS:
+    if (
+        not isinstance(payload, dict)
+        or set(payload) - _OPTIONAL_FIELDS != _EXPECTED_FIELDS
+        or set(payload) - _EXPECTED_FIELDS - _OPTIONAL_FIELDS
+    ):
         raise SettlementBatchError(f"Line {line_number}: event fields do not match schema 1.0")
     if payload["schemaVersion"] != SCHEMA_VERSION:
         raise SettlementBatchError(f"Line {line_number}: unsupported schema version")
@@ -135,8 +150,16 @@ def _parse_entry(line: str, line_number: int, expected_date: str) -> SettlementE
         raise SettlementBatchError(f"Line {line_number}: transaction_id exceeds long range")
 
     rail = _require_text(payload, "rail", line_number)
-    if rail not in {"PIX", "TED", "BOLETO"}:
+    if rail not in {"PIX", "TED", "BOLETO", "CARD"}:
         raise SettlementBatchError(f"Line {line_number}: unsupported rail")
+    risk_assessment_digest = payload.get("riskAssessmentDigest")
+    if risk_assessment_digest is not None and (
+        not isinstance(risk_assessment_digest, str)
+        or not _DIGEST_PATTERN.fullmatch(risk_assessment_digest)
+    ):
+        raise SettlementBatchError(
+            f"Line {line_number}: invalid riskAssessmentDigest"
+        )
 
     amount_text = _require_text(payload, "amount", line_number)
     try:
@@ -179,6 +202,7 @@ def _parse_entry(line: str, line_number: int, expected_date: str) -> SettlementE
         settled_at=settled_at,
         reference_date=reference_date,
         source_digest=source_digest,
+        risk_assessment_digest=risk_assessment_digest,
     )
     expected_digest = hashlib.sha256(entry.canonical_value().encode("utf-8")).hexdigest()
     if not hmac.compare_digest(source_digest, expected_digest):
@@ -228,6 +252,11 @@ def prepare_settlement_batch(
     ordered_transactions = tuple(
         sorted(transactions, key=lambda entry: int(entry.transaction_id))
     )
+    batch_rails = {entry.rail for entry in ordered_transactions}
+    if "CARD" in batch_rails and len(batch_rails) > 1:
+        raise SettlementBatchError(
+            "CARD settlements must be isolated for retention handling"
+        )
     canonical_batch = "\n".join(
         entry.canonical_value() for entry in ordered_transactions
     )
@@ -263,8 +292,9 @@ def prepare_settlement_batch(
         for entry in ordered_transactions
     )
     object_sha256 = hashlib.sha256(content).hexdigest()
+    retention_prefix = "settlements/card/" if batch_rails == {"CARD"} else "settlements/"
     object_key = (
-        f"settlements/reference_date={reference_date}/batch={batch_id}/"
+        f"{retention_prefix}reference_date={reference_date}/batch={batch_id}/"
         f"{object_sha256}.jsonl"
     )
     return SettlementBatch(
