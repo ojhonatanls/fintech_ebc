@@ -50,7 +50,7 @@ class TenantShardRouter:
     def __init__(
         self,
         ring: ConsistentHashRing,
-        connection_pool: ConnectionPool,
+        connection_pool: ConnectionPool | None,
         tenant_resolver: Callable[[str], Tenant | None],
     ):
         self._ring = ring
@@ -62,6 +62,8 @@ class TenantShardRouter:
     def route(self, tenant_id: str) -> ShardTarget:
         tenant_key = self._required_text(tenant_id, "tenant_id")
         tenant = self._resolve_tenant(tenant_key)
+        if self._connection_pool is None:
+            raise RuntimeError("connection pool is unavailable for active routing")
         shard_key = tenant.shard_key
 
         candidates = self._ordered_candidates(shard_key, tenant.preferred_shard)
@@ -121,6 +123,8 @@ class TenantShardRouter:
     def release(self, target: ShardTarget) -> None:
         if not isinstance(target, ShardTarget):
             raise TypeError("target must be a ShardTarget")
+        if self._connection_pool is None:
+            raise RuntimeError("connection pool is unavailable for active routing")
         self._connection_pool.release(target.connection)
 
     def rebalance(self, tenants: Iterable[Tenant]) -> tuple[RebalanceMove, ...]:
