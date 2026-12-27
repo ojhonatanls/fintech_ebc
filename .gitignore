@@ -46,8 +46,3 @@ Session.vim
 Sessionx.vim
 .nvim.lua
 .nvimlog
-
-# Eclipse / jdtls
-.classpath
-.project
-.settings/
