@@ -113,6 +113,28 @@ services:
       dynamodb-local:
         condition: service_started
 
+  session-events-worker:
+    build:
+      context: ..
+      dockerfile: apache-kafka/Dockerfile
+    container_name: ebc-session-events-worker
+    profiles: ["local-data"]
+    restart: on-failure
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_SESSION_GROUP: ebc-session-state-worker
+      KAFKA_SESSION_TOPIC: ebc-session-lifecycle
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      DYNAMODB_SESSION_TABLE: ebc-sessions
+      DYNAMODB_ENDPOINT_URL: http://dynamodb-local:8000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      dynamodb-init:
+        condition: service_completed_successfully
+
   bff-mobile:
     build:
       context: ..
