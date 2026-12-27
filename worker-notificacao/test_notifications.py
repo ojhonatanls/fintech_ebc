@@ -30,13 +30,18 @@ class SuccessfulProvider:
 
 
 class NotificationDispatcherTest(unittest.TestCase):
-    def _pix_med_event(self, refund_id="MED-2001"):
+    def _pix_med_event(
+        self,
+        refund_id="MED-2001",
+        status="ACCEPTED",
+        status_sequence=1,
+    ):
         payload = {
             "event": "PIX_MED_REFUND_STATUS",
             "transactionId": "E2E-2001",
             "refundId": refund_id,
             "amount": "12.50",
-            "status": "ACCEPTED",
+            "status": status,
             "reason": "FRAUD",
             "protocol": "PROTOCOL-2001",
             "processedAt": "2026-12-07T14:20:00Z",
@@ -48,8 +53,14 @@ class NotificationDispatcherTest(unittest.TestCase):
             "recipientId": "customer-2001",
             "channels": ["push", "email", "sms"],
             "priority": "CRITICAL",
+            "statusSequence": status_sequence,
             "payload": payload,
         }
+        self._seal_event(event)
+        return event
+
+    def _seal_event(self, event):
+        payload = event["payload"]
         values = (
             event["schemaVersion"],
             event["eventType"],
@@ -57,13 +68,15 @@ class NotificationDispatcherTest(unittest.TestCase):
             event["recipientId"],
             ",".join(event["channels"]),
             event["priority"],
+        )
+        values += (
             payload["event"],
             payload["transactionId"],
             payload["refundId"],
             payload["amount"],
             payload["status"],
             payload["reason"],
-            payload["protocol"],
+            payload["protocol"] or "",
             payload["processedAt"],
         )
         canonical = "".join(
@@ -73,7 +86,6 @@ class NotificationDispatcherTest(unittest.TestCase):
         event["sourceDigest"] = hashlib.sha256(
             canonical.encode("utf-8")
         ).hexdigest()
-        return event
 
     def test_dispatches_transactional_notification_across_all_channels(self):
         channels = (Channel.PUSH, Channel.SMS, Channel.EMAIL, Channel.WEBHOOK)
@@ -141,6 +153,81 @@ class NotificationDispatcherTest(unittest.TestCase):
             provider.sent == ["pix-med-refund:MED-2001"]
             for provider in providers.values()
         ))
+
+    def test_dispatches_each_new_med_state_once_and_skips_replays_and_old_states(self):
+        provider = SuccessfulProvider("push")
+        worker = NotificationDispatcherWorker(
+            {Channel.PUSH: provider},
+            max_retries=0,
+            sleep=lambda _: None,
+        )
+        accepted = self._pix_med_event()
+        processing = self._pix_med_event(
+            status="PROCESSING",
+            status_sequence=2,
+        )
+        completed = self._pix_med_event(
+            status="COMPLETED",
+            status_sequence=3,
+        )
+        rejected = self._pix_med_event(
+            status="REJECTED",
+            status_sequence=3,
+        )
+
+        accepted_result = worker.dispatch_pix_med_refund_event(accepted)
+        processing_result = worker.dispatch_pix_med_refund_event(processing)
+        replay_result = worker.dispatch_pix_med_refund_event(processing)
+        out_of_order_result = worker.dispatch_pix_med_refund_event(accepted)
+        completed_result = worker.dispatch_pix_med_refund_event(completed)
+        terminal_conflict_result = worker.dispatch_pix_med_refund_event(rejected)
+
+        self.assertEqual(DeliveryStatus.DELIVERED, accepted_result.deliveries[0].status)
+        self.assertEqual(DeliveryStatus.DELIVERED, processing_result.deliveries[0].status)
+        self.assertEqual(DeliveryStatus.SKIPPED, replay_result.deliveries[0].status)
+        self.assertEqual(DeliveryStatus.SKIPPED, out_of_order_result.deliveries[0].status)
+        self.assertEqual(DeliveryStatus.DELIVERED, completed_result.deliveries[0].status)
+        self.assertEqual(
+            DeliveryStatus.SKIPPED,
+            terminal_conflict_result.deliveries[0].status,
+        )
+        self.assertEqual(3, len(provider.notifications))
+        self.assertEqual(
+            ["ACCEPTED", "PROCESSING", "COMPLETED"],
+            [item.state_name for item in provider.notifications],
+        )
+
+    def test_reads_legacy_med_payload_with_extra_and_null_fields(self):
+        provider = SuccessfulProvider("push")
+        worker = NotificationDispatcherWorker(
+            {Channel.PUSH: provider},
+            max_retries=0,
+            sleep=lambda _: None,
+        )
+        event = self._pix_med_event()
+        event.pop("statusSequence")
+        event["payload"]["protocol"] = None
+        event["payload"]["legacyReference"] = None
+        self._seal_event(event)
+
+        result = worker.dispatch_pix_med_refund_event(event)
+
+        self.assertEqual(DeliveryStatus.DELIVERED, result.deliveries[0].status)
+        self.assertEqual("ACCEPTED", provider.notifications[0].state_name)
+
+    def test_rejects_med_state_sequence_that_does_not_match_status(self):
+        provider = SuccessfulProvider("push")
+        worker = NotificationDispatcherWorker(
+            {Channel.PUSH: provider},
+            max_retries=0,
+            sleep=lambda _: None,
+        )
+        event = self._pix_med_event(status="PROCESSING", status_sequence=1)
+        self._seal_event(event)
+
+        with self.assertRaisesRegex(ValueError, "status sequence"):
+            worker.dispatch_pix_med_refund_event(event)
+        self.assertEqual([], provider.sent)
 
     def test_concurrent_dispatch_sends_a_notification_channel_once(self):
         class BlockingProvider:
@@ -318,29 +405,7 @@ class NotificationDispatcherTest(unittest.TestCase):
         for index in range(1000):
             event = self._pix_med_event(f"MED-STRESS-{index}")
             event["recipientId"] = f"customer-{index}"
-            values = (
-                event["schemaVersion"],
-                event["eventType"],
-                event["notificationId"],
-                event["recipientId"],
-                ",".join(event["channels"]),
-                event["priority"],
-                event["payload"]["event"],
-                event["payload"]["transactionId"],
-                event["payload"]["refundId"],
-                event["payload"]["amount"],
-                event["payload"]["status"],
-                event["payload"]["reason"],
-                event["payload"]["protocol"],
-                event["payload"]["processedAt"],
-            )
-            canonical = "".join(
-                f"{len(value.encode('utf-8'))}:{value}\n"
-                for value in values
-            )
-            event["sourceDigest"] = hashlib.sha256(
-                canonical.encode("utf-8")
-            ).hexdigest()
+            self._seal_event(event)
             result = worker.dispatch_pix_med_refund_event(event)
             self.assertTrue(result.successful)
 
