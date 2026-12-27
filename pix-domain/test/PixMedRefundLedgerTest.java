@@ -243,6 +243,9 @@ class PixMedRefundLedgerTest {
 
         assertEquals(2, processing.version());
         assertEquals(3, completed.version());
+        assertEquals(2, processing.statusSequence());
+        assertEquals(3, completed.statusSequence());
+        assertEquals(3, completed.asMap().get("statusSequence"));
         assertThrows(
                 PixMedRefundLedger.RefundLedgerConflictException.class,
                 () -> ledger.apply(result("E2E-001", "MED-001", "50.00",
