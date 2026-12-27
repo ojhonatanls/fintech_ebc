@@ -29,6 +29,8 @@ public class Transacao {
     private Long parcelaId;
     @Column(name = "cartao_id")
     private Long cartaoId;
+    @Column(name = "risk_assessment_digest", length = 64)
+    private String riskAssessmentDigest;
     @Column(name = "fatura_id")
     private UUID faturaId;
     @Column(name = "chave_idempotencia")
@@ -60,6 +62,10 @@ public class Transacao {
     public void setParcelaId(Long parcelaId) { this.parcelaId = parcelaId; }
     public Long getCartaoId() { return cartaoId; }
     public void setCartaoId(Long cartaoId) { this.cartaoId = cartaoId; }
+    public String getRiskAssessmentDigest() { return riskAssessmentDigest; }
+    public void setRiskAssessmentDigest(String riskAssessmentDigest) {
+        this.riskAssessmentDigest = riskAssessmentDigest;
+    }
     public UUID getFaturaId() { return faturaId; }
     public void setFaturaId(UUID faturaId) { this.faturaId = faturaId; }
     public UUID getChaveIdempotencia() { return chaveIdempotencia; }
