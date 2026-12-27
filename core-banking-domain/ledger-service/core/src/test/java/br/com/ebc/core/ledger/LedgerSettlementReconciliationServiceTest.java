@@ -201,6 +201,75 @@ class LedgerSettlementReconciliationServiceTest {
     }
 
     @Test
+    void persistsEvidenceObjectAndBindsItToSubmissionDigest() throws Exception {
+        UUID submissionId = UUID.randomUUID();
+        String objectDigest = "d".repeat(64);
+        String objectKey = "settlements/pix-med/reference_date=2026-12-11/"
+                + "batch=med-20261211/" + objectDigest + ".jsonl";
+        PixMedRefundReconciliationRequest request = medRequest(
+                submissionId,
+                1,
+                1,
+                "0.01",
+                "0.01",
+                "e".repeat(64),
+                objectKey,
+                objectDigest);
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setId(UUID.randomUUID());
+        doReturn(List.of()).when(jdbcTemplate).query(
+                anyString(),
+                any(RowMapper.class),
+                any(Object[].class));
+        when(outboxEventService.enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString())).thenAnswer(invocation -> {
+                    publishedPayload.set(invocation.getArgument(2));
+                    return outboxEvent;
+                });
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenAnswer(invocation -> {
+                    Object[] parameters = invocation.getArguments();
+                    String statement = (String) parameters[0];
+            assertTrue(statement.contains("evidence_object_key"));
+                    assertEquals(objectKey, parameters[13]);
+                    assertEquals(objectDigest, parameters[14]);
+            return 1;
+        });
+
+        PixMedRefundReconciliationRequest.Response result =
+                service.reconcilePixMedRefunds(request, medSignature(request));
+        JsonNode outbox = objectMapper.readTree(publishedPayload.get());
+
+        assertTrue(result.reconciled());
+        assertEquals(objectKey, result.evidenceObjectKey());
+        assertEquals(objectDigest, result.evidenceObjectSha256());
+        assertEquals(
+                objectKey,
+                outbox.path("reconciliation").path("evidenceObjectKey").asText());
+        assertEquals(
+                objectDigest,
+                outbox.path("reconciliation").path("evidenceObjectSha256").asText());
+        PixMedRefundReconciliationRequest invalid = medRequest(
+                submissionId,
+                1,
+                1,
+                "0.01",
+                "0.01",
+                "e".repeat(64),
+                "settlements/pix-med/reference_date=2026-12-12/"
+                        + "batch=med-20261211/" + objectDigest + ".jsonl",
+                objectDigest);
+        assertThrows(
+                BusinessException.class,
+                () -> service.reconcilePixMedRefunds(invalid, medSignature(invalid)));
+        verify(outboxEventService, times(1)).enfileirar(
+                eq("PIX_MED_REFUND_RECONCILIATION_V1"),
+                any(Long.class),
+                anyString());
+    }
+
+    @Test
     void retriesTheSameMedSubmissionWithoutCreatingAnotherOutboxEvent() {
         UUID submissionId = UUID.randomUUID();
         PixMedRefundReconciliationRequest request = medRequest(
@@ -736,6 +805,26 @@ class LedgerSettlementReconciliationServiceTest {
             String expectedVolume,
             String observedVolume,
             String sourceDigest) {
+        return medRequest(
+                submissionId,
+                expectedCount,
+                observedCount,
+                expectedVolume,
+                observedVolume,
+                sourceDigest,
+                null,
+                null);
+    }
+
+    private PixMedRefundReconciliationRequest medRequest(
+            UUID submissionId,
+            Integer expectedCount,
+            int observedCount,
+            String expectedVolume,
+            String observedVolume,
+            String sourceDigest,
+            String evidenceObjectKey,
+            String evidenceObjectSha256) {
         LocalDate referenceDate = LocalDate.of(2026, 12, 11);
         BigDecimal expected = new BigDecimal(expectedVolume).setScale(2);
         BigDecimal observed = new BigDecimal(observedVolume).setScale(2);
@@ -747,6 +836,9 @@ class LedgerSettlementReconciliationServiceTest {
                 expected.toPlainString(),
                 observed.toPlainString(),
                 sourceDigest);
+        if (evidenceObjectKey != null) {
+            canonical += "\n" + evidenceObjectKey + "\n" + evidenceObjectSha256;
+        }
         return new PixMedRefundReconciliationRequest(
                 submissionId,
                 referenceDate,
@@ -755,7 +847,9 @@ class LedgerSettlementReconciliationServiceTest {
                 expected,
                 observed,
                 sourceDigest,
-                sha256(canonical));
+                sha256(canonical),
+                evidenceObjectKey,
+                evidenceObjectSha256);
     }
 
     private String medSignature(PixMedRefundReconciliationRequest request) {
