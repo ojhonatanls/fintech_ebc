@@ -157,7 +157,8 @@ public final class GatewayMetadataFilter implements GlobalFilter, Ordered {
     private boolean isFinancialRoute(String routeId) {
         return "ledger-service".equals(routeId)
                 || "pix-service".equals(routeId)
-                || "credit-service".equals(routeId);
+                || "credit-service".equals(routeId)
+                || "mobile-bff".equals(routeId);
     }
 
     private int statusCode(ServerWebExchange exchange) {
