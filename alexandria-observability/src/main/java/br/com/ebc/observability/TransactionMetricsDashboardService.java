@@ -34,15 +34,33 @@ public class TransactionMetricsDashboardService {
             throw new IllegalArgumentException("Dashboard and metric windows must match");
         }
         TransactionMetricsSnapshot snapshot = aggregator.snapshot(asOf);
-        Map<String, BigDecimal> values = Map.of(
-                "transactionTps", snapshot.transactionsPerSecond(),
-                "ledgerLatencyMillis", snapshot.averageLedgerLatencyMillis(),
-                "spiErrorRatePercentage", snapshot.spiErrorRatePercentage(),
-                "pixMedRefundReconciliationCount",
-                BigDecimal.valueOf(snapshot.pixMedRefundReconciliationCount()),
-                "pixMedRefundDivergenceCount",
-                BigDecimal.valueOf(snapshot.pixMedRefundDivergenceCount()),
-                "pixMedRefundAbsoluteVariance", snapshot.pixMedRefundAbsoluteVariance());
+        Map<String, BigDecimal> values = Map.ofEntries(
+                Map.entry("transactionTps", snapshot.transactionsPerSecond()),
+                Map.entry("ledgerLatencyMillis", snapshot.averageLedgerLatencyMillis()),
+                Map.entry("spiErrorRatePercentage", snapshot.spiErrorRatePercentage()),
+                Map.entry(
+                        "pixMedRefundReconciliationCount",
+                        BigDecimal.valueOf(snapshot.pixMedRefundReconciliationCount())),
+                Map.entry(
+                        "pixMedRefundDivergenceCount",
+                        BigDecimal.valueOf(snapshot.pixMedRefundDivergenceCount())),
+                Map.entry("pixMedRefundAbsoluteVariance",
+                        snapshot.pixMedRefundAbsoluteVariance()),
+                Map.entry(
+                        "sessionEventAppliedCount",
+                        BigDecimal.valueOf(snapshot.sessionEventAppliedCount())),
+                Map.entry(
+                        "sessionEventDuplicateCount",
+                        BigDecimal.valueOf(snapshot.sessionEventDuplicateCount())),
+                Map.entry(
+                        "sessionEventStaleCount",
+                        BigDecimal.valueOf(snapshot.sessionEventStaleCount())),
+                Map.entry(
+                        "sessionEventConflictCount",
+                        BigDecimal.valueOf(snapshot.sessionEventConflictCount())),
+                Map.entry(
+                        "sessionBatchCommitFailureCount",
+                        BigDecimal.valueOf(snapshot.sessionBatchCommitFailureCount())));
         return screenRenderer.renderDashboardScreen(dashboard, values);
     }
 }
