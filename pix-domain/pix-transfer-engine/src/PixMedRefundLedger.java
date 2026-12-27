@@ -85,7 +85,8 @@ public final class PixMedRefundLedger {
                 if (current.sourceDigest.equals(validated.sourceDigest)) {
                     return current;
                 }
-                if (!allowsTransition(current.status, validated.status)) {
+                if (validated.statusSequence <= current.statusSequence
+                        || !allowsTransition(current.status, validated.status)) {
                     throw new RefundLedgerConflictException(
                             "A atualização de status MED não é monotônica.");
                 }
@@ -114,6 +115,7 @@ public final class PixMedRefundLedger {
                     validated.amount,
                     validated.reason,
                     validated.status,
+                    validated.statusSequence,
                     validated.protocol,
                     validated.recipientId,
                     validated.sourceDigest,
@@ -294,7 +296,10 @@ public final class PixMedRefundLedger {
         if (!SCHEMA_VERSION.equals(event.schemaVersion())
                 || !EVENT_TYPE.equals(event.eventType())
                 || !("pix-med-refund:" + refundId).equals(event.notificationId())
-                || !recipientId.equals(event.recipientId())) {
+                || !recipientId.equals(event.recipientId())
+                || event.statusSequence()
+                        != PixMedRefundNotificationOrchestrator.statusSequence(
+                                result.status())) {
             throw new IllegalArgumentException(
                     "O envelope da notificação MED não corresponde ao resultado.");
         }
@@ -321,6 +326,7 @@ public final class PixMedRefundLedger {
                 amount,
                 result.reason(),
                 result.status(),
+                event.statusSequence(),
                 result.protocol(),
                 recipientId,
                 event.sourceDigest(),
@@ -501,6 +507,7 @@ public final class PixMedRefundLedger {
             BigDecimal amount,
             PixMedRefundProcessor.RefundReason reason,
             PixMedRefundProcessor.RefundStatus status,
+            int statusSequence,
             String protocol,
             String recipientId,
             String sourceDigest,
@@ -543,6 +550,7 @@ public final class PixMedRefundLedger {
             BigDecimal amount,
             PixMedRefundProcessor.RefundReason reason,
             PixMedRefundProcessor.RefundStatus status,
+            int statusSequence,
             String protocol,
             String recipientId,
             String sourceDigest,
@@ -556,6 +564,7 @@ public final class PixMedRefundLedger {
             result.put("amount", amount.toPlainString());
             result.put("reason", reason.name());
             result.put("status", status.name());
+            result.put("statusSequence", statusSequence);
             result.put("protocol", protocol);
             result.put("recipientId", recipientId);
             result.put("sourceDigest", sourceDigest);
