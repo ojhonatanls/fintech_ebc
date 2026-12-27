@@ -31,6 +31,10 @@ class TransactionMetricsDashboardServiceTest {
             aggregator.recordSpiResponse(true, AS_OF.minusSeconds(1));
         }
         aggregator.recordSpiResponse(false, AS_OF);
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.CONFLICT,
+                AS_OF);
+        aggregator.recordSessionBatchCommitFailure(AS_OF);
         TransactionMetricsDashboardService service = new TransactionMetricsDashboardService(
                 aggregator, new ScreenRenderer());
 
@@ -43,7 +47,9 @@ class TransactionMetricsDashboardServiceTest {
                 () -> assertTrue(
                         rendered.contains("status=\"HEALTHY\"><Label>Latência Média do Ledger")),
                 () -> assertTrue(
-                        rendered.contains("status=\"CRITICAL\"><Label>Taxa de Erro do SPI")));
+                        rendered.contains("status=\"CRITICAL\"><Label>Taxa de Erro do SPI")),
+                () -> assertTrue(rendered.contains("Conflitos de versão de sessão")),
+                () -> assertTrue(rendered.contains("Falhas de confirmação de lote Kafka")));
     }
 
     @Test
@@ -62,7 +68,7 @@ class TransactionMetricsDashboardServiceTest {
         JsonNode dashboard = loadDashboard();
 
         assertTrue(dashboard.get("panels").isArray());
-        assertTrue(dashboard.get("panels").size() >= 3);
+        assertTrue(dashboard.get("panels").size() >= 8);
     }
 
     private JsonNode loadDashboard() throws Exception {
