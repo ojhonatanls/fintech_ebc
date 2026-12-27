@@ -64,7 +64,11 @@ class LedgerSettlementBatchServiceTest {
         when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
                 .thenReturn(Optional.empty());
         when(transacaoRepository.buscarParaConciliacaoDiaria(
-                List.of("PIX", "TRANSFERENCIA"),
+            List.of(
+                    "PIX",
+                    "TRANSFERENCIA",
+                    "COMPRA_CARTAO_CREDITO",
+                    "COMPRA_CARTAO_DEBITO"),
                 "CONCLUIDA",
                 DATA_REFERENCIA.atStartOfDay(),
                 DATA_REFERENCIA.plusDays(1).atStartOfDay()))
@@ -115,6 +119,97 @@ class LedgerSettlementBatchServiceTest {
         verify(eventPublisher).publishBatch(lote);
         verify(batchRepository).save(any(LedgerSettlementBatch.class));
         verify(itemRepository).saveAll(anyCollection());
+    }
+
+    @Test
+    void incluiCapturaCartaoNoLoteComDigestEPartidaDobradaDeContasContabeis() {
+        String riskDigest = "d".repeat(64);
+        Transacao card = transacao(43L, "COMPRA_CARTAO_CREDITO", "0.01", 23, 59);
+        card.setContaDestinoId(null);
+        card.setCartaoId(81L);
+        card.setRiskAssessmentDigest(riskDigest);
+        OutboxEvent evento = new OutboxEvent();
+        evento.setId(UUID.randomUUID());
+        LedgerSettlementEventPublisher.SettlementBatch lote =
+                new LedgerSettlementEventPublisher.SettlementBatch(
+                        "EBC-SETTLE-20261211",
+                        DATA_REFERENCIA,
+                        List.of(new LedgerSettlementEventPublisher.SettlementEntry(
+                                "43",
+                                "CARD",
+                                new BigDecimal("0.01"),
+                                DATA_REFERENCIA.atTime(23, 59),
+                                riskDigest)),
+                        List.of(),
+                        1,
+                        new BigDecimal("0.01"),
+                        "e".repeat(64),
+                        43L);
+        AtomicReference<List<LedgerSettlementEventPublisher.SettlementEntry>> entries =
+                new AtomicReference<>();
+        AtomicReference<List<LedgerSettlementBatchItem>> savedItems =
+                new AtomicReference<>();
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any())).thenReturn(List.of(card));
+        LancamentoContabil debit = lancamento(card, "DEBITO", null, "0.01");
+        debit.setContaContabil("CARTAO_A_RECEBER");
+        LancamentoContabil credit = lancamento(card, "CREDITO", null, "0.01");
+        credit.setContaContabil("EMISSORES_CARTAO_A_PAGAR");
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(43L))).thenReturn(List.of(debit, credit));
+        when(eventPublisher.prepareBatch(any(), eq(DATA_REFERENCIA), anyCollection()))
+                .thenAnswer(invocation -> {
+                    entries.set(List.copyOf(invocation.getArgument(2)));
+                    return lote;
+                });
+        when(eventPublisher.publishBatch(lote)).thenReturn(evento);
+        when(batchRepository.save(any(LedgerSettlementBatch.class)))
+                .thenAnswer(invocation -> {
+                    LedgerSettlementBatch batch = invocation.getArgument(0);
+                    batch.setId(88L);
+                    return batch;
+                });
+        when(itemRepository.saveAll(anyCollection())).thenAnswer(invocation -> {
+            List<LedgerSettlementBatchItem> items = invocation.getArgument(0);
+            savedItems.set(List.copyOf(items));
+            return items;
+        });
+
+        Optional<LedgerSettlementBatch> result = service.processarData(DATA_REFERENCIA);
+
+        assertTrue(result.isPresent());
+        assertEquals("CARD", entries.get().get(0).rail());
+        assertEquals(riskDigest, entries.get().get(0).riskAssessmentDigest());
+        assertEquals(new BigDecimal("0.01"), entries.get().get(0).amount());
+        assertEquals("CARD", savedItems.get().get(0).getRail());
+        assertEquals(riskDigest, savedItems.get().get(0).getRiskAssessmentDigest());
+        assertEquals(new BigDecimal("0.01"), result.get().getSettledVolume());
+    }
+
+    @Test
+    void naoLiquidaCartaoQuandoContaDeCompensacaoNaoFechaOsCentavos() {
+        Transacao card = transacao(44L, "COMPRA_CARTAO_CREDITO", "0.01", 12, 0);
+        card.setContaDestinoId(null);
+        card.setCartaoId(82L);
+        when(batchRepository.findByReferenceDate(DATA_REFERENCIA))
+                .thenReturn(Optional.empty());
+        when(transacaoRepository.buscarParaConciliacaoDiaria(
+                any(), any(), any(), any())).thenReturn(List.of(card));
+        LancamentoContabil debit = lancamento(card, "DEBITO", null, "0.01");
+        debit.setContaContabil("CARTAO_A_RECEBER");
+        LancamentoContabil credit = lancamento(card, "CREDITO", null, "0.02");
+        credit.setContaContabil("EMISSORES_CARTAO_A_PAGAR");
+        when(lancamentoRepository.findByTransacaoIdInOrderByTransacaoIdAscIdAsc(
+                List.of(44L))).thenReturn(List.of(debit, credit));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.processarData(DATA_REFERENCIA));
+
+        verify(eventPublisher, never()).prepareBatch(any(), any(), anyCollection());
+        verify(batchRepository, never()).save(any(LedgerSettlementBatch.class));
     }
 
     @Test
@@ -225,7 +320,11 @@ class LedgerSettlementBatchServiceTest {
         service.publicarLoteDoDiaAnterior();
 
         verify(transacaoRepository).buscarParaConciliacaoDiaria(
-                eq(List.of("PIX", "TRANSFERENCIA")),
+                eq(List.of(
+                        "PIX",
+                        "TRANSFERENCIA",
+                        "COMPRA_CARTAO_CREDITO",
+                        "COMPRA_CARTAO_DEBITO")),
                 eq("CONCLUIDA"),
                 eq(LocalDate.of(2026, 12, 11).atStartOfDay()),
                 eq(LocalDate.of(2026, 12, 12).atStartOfDay()));
