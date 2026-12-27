@@ -25,7 +25,7 @@
       "id": "pix-refunds",
       "type": "pix-refund-list",
       "title": "Devolucoes PIX",
-      "limit": 10,
+      "limit": 20,
       "emptyLabel": "Nenhuma devolucao PIX disponivel"
     }
   ]
