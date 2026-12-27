@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -56,6 +57,10 @@ class DynamoDbSessionEventStoreTest {
         assertEquals("1", write.item().get("version").n());
         assertEquals("evt-11", write.item().get("lastEventId").s());
         assertEquals("1796724000", write.item().get("expiresAtEpochSeconds").n());
+        assertEquals(STARTED_AT.toString(), write.item().get("occurredAtPrecision").s());
+        assertEquals(
+                "2026-12-08T10:00:00Z",
+                write.item().get("expiresAtPrecision").s());
         assertEquals("1", write.expressionAttributeValues().get(":incoming").n());
     }
 
@@ -143,6 +148,66 @@ class DynamoDbSessionEventStoreTest {
     }
 
     @Test
+    void rejectsSameVersionReplayWithDifferentSubsecondTimestamps() {
+        Map<String, AttributeValue> item = new HashMap<>(storedItem(
+                1,
+                SessionAction.STARTED,
+                "evt-11",
+                STARTED_AT,
+                STARTED_AT.plusSeconds(86_400)));
+        item.put("occurredAtPrecision", text(STARTED_AT.toString()));
+        item.put(
+                "expiresAtPrecision",
+                text(STARTED_AT.plusSeconds(86_400).toString()));
+        when(client.putItem(any(PutItemRequest.class))).thenThrow(
+                ConditionalCheckFailedException.builder().message("stale version").build());
+        when(client.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(item).build());
+
+        IllegalStateException conflict = assertThrows(
+                IllegalStateException.class,
+                () -> store.apply(new SessionLifecycleEvent(
+                        "evt-11",
+                        "session-22",
+                        "principal-33",
+                        SessionAction.STARTED,
+                        1,
+                        STARTED_AT.plusNanos(500_000_000),
+                        STARTED_AT.plusSeconds(86_400).plusNanos(500_000_000))));
+
+        assertEquals("EBC_SES_VERSION_CONFLICT", conflict.getMessage());
+    }
+
+    @Test
+    void recognizesExactSubsecondReplayFromPrecisionAwareRows() {
+        Instant occurredAt = STARTED_AT.plusNanos(500_000_000);
+        Instant expiresAt = STARTED_AT.plusSeconds(86_400).plusNanos(500_000_000);
+        Map<String, AttributeValue> item = new HashMap<>(storedItem(
+                1,
+                SessionAction.STARTED,
+                "evt-11",
+                occurredAt,
+                expiresAt));
+        item.put("occurredAtPrecision", text(occurredAt.toString()));
+        item.put("expiresAtPrecision", text(expiresAt.toString()));
+        when(client.putItem(any(PutItemRequest.class))).thenThrow(
+                ConditionalCheckFailedException.builder().message("stale version").build());
+        when(client.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(item).build());
+
+        SessionEventStore.ApplyResult result = store.apply(new SessionLifecycleEvent(
+                "evt-11",
+                "session-22",
+                "principal-33",
+                SessionAction.STARTED,
+                1,
+                occurredAt,
+                expiresAt));
+
+        assertEquals(SessionEventStore.ApplyResult.DUPLICATE, result);
+    }
+
+    @Test
     void propagatesDynamoDbFailuresOtherThanStaleVersion() {
         when(client.putItem(any(PutItemRequest.class))).thenThrow(
                 DynamoDbException.builder().message("table unavailable").build());
@@ -193,6 +258,18 @@ class DynamoDbSessionEventStoreTest {
                 .thenReturn(GetItemResponse.builder()
                         .item(Map.of("sessionId", text("session-22")))
                         .build());
+
+        assertThrows(IllegalStateException.class, () -> store.findBySessionId("session-22"));
+
+        Map<String, AttributeValue> partialPrecision = new HashMap<>(storedItem(
+                1,
+                SessionAction.STARTED,
+                "evt-11",
+                STARTED_AT,
+                STARTED_AT.plusSeconds(86_400)));
+        partialPrecision.put("occurredAtPrecision", text(STARTED_AT.toString()));
+        when(client.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(partialPrecision).build());
 
         assertThrows(IllegalStateException.class, () -> store.findBySessionId("session-22"));
     }
