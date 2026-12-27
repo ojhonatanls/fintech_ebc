@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,7 @@ public class CartaoPreAutorizacaoService {
     private static final int TAMANHO_LOTE_EXPIRACAO = 100;
     private static final String EVENTO_RETENCAO_EXPIRADA =
             "CARTAO_PRE_AUTORIZACAO_EXPIRADA";
+    private static final Pattern RISK_ASSESSMENT_DIGEST = Pattern.compile("[0-9a-f]{64}");
 
     private final CartaoRepository cartaoRepository;
     private final CartaoPreAutorizacaoRepository retencaoRepository;
@@ -106,6 +108,11 @@ public class CartaoPreAutorizacaoService {
         if (request == null || request.capturaId() == null || request.valor() == null) {
             throw new BusinessException("Captura e chave de idempotencia sao obrigatorias");
         }
+        if (request.riskAssessmentDigest() != null
+                && !RISK_ASSESSMENT_DIGEST.matcher(
+                        request.riskAssessmentDigest()).matches()) {
+            throw new BusinessException("Digest da avaliacao de risco do cartao invalido");
+        }
         BigDecimal valor = dinheiro(request.valor());
         if (valor.signum() <= 0) {
             throw new BusinessException("Valor da captura deve ser positivo");
@@ -118,7 +125,10 @@ public class CartaoPreAutorizacaoService {
                     .findByRetencaoId(retencaoId)
                     .orElseThrow(() -> new BusinessException("Retencao nao encontrada"));
             if (!captura.getRetencaoId().equals(retencao.getId())
-                    || captura.getValor().compareTo(valor) != 0) {
+                    || captura.getValor().compareTo(valor) != 0
+                    || !Objects.equals(
+                            captura.getRiskAssessmentDigest(),
+                            request.riskAssessmentDigest())) {
                 throw new BusinessException("Chave de captura ja utilizada em outra operacao");
             }
             return captura;
@@ -165,6 +175,7 @@ public class CartaoPreAutorizacaoService {
         transacao.setDescricao("Captura da pre-autorizacao " + retencao.getRetencaoId());
         transacao.setCriadoEm(agora);
         transacao.setNossoNumero(request.capturaId().toString());
+        transacao.setRiskAssessmentDigest(request.riskAssessmentDigest());
         Transacao salvaTransacao = transacaoRepository.save(transacao);
 
         CartaoPreAutorizacaoCaptura captura = new CartaoPreAutorizacaoCaptura();
@@ -173,6 +184,7 @@ public class CartaoPreAutorizacaoService {
         captura.setValor(valor);
         captura.setTransacaoId(salvaTransacao.getId());
         captura.setCapturadaEm(agora);
+        captura.setRiskAssessmentDigest(request.riskAssessmentDigest());
         CartaoPreAutorizacaoCaptura salvaCaptura = capturaRepository.save(captura);
         lancamentoContabilService.registrarOperacaoContabil(
                 salvaTransacao, valor, "CARTAO_A_RECEBER", "EMISSORES_CARTAO_A_PAGAR");
