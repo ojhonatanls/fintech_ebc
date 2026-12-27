@@ -52,6 +52,36 @@
       "thresholdMode": "ABOVE",
       "warningThreshold": 1.00,
       "criticalThreshold": 100.00
+    },
+    {
+      "id": "session-event-conflicts",
+      "title": "Conflitos de versão de sessão",
+      "type": "metric",
+      "metric": "sessionEventConflictCount",
+      "unit": "eventos",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 0,
+      "criticalThreshold": 1
+    },
+    {
+      "id": "session-event-stale",
+      "title": "Eventos de sessão fora de ordem",
+      "type": "metric",
+      "metric": "sessionEventStaleCount",
+      "unit": "eventos",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 0,
+      "criticalThreshold": 10
+    },
+    {
+      "id": "session-batch-commit-failures",
+      "title": "Falhas de confirmação de lote Kafka",
+      "type": "metric",
+      "metric": "sessionBatchCommitFailureCount",
+      "unit": "lotes",
+      "thresholdMode": "ABOVE",
+      "warningThreshold": 0,
+      "criticalThreshold": 1
     }
   ]
 }
