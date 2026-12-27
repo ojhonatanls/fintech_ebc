@@ -467,6 +467,46 @@ tbody tr:last-child td {
   text-align: center;
 }
 
+.lista-devolucoes-pix {
+  display: grid;
+  gap: 10px;
+}
+
+.cartao-devolucao-pix {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px 20px;
+  border: 1px solid #e1e9e6;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.dados-devolucao-pix .sobretitulo {
+  margin: 0 0 5px;
+}
+
+.dados-devolucao-pix h3 {
+  margin: 0;
+  color: #253b34;
+  font-size: 15px;
+}
+
+.referencia-devolucao-pix,
+.dados-devolucao-pix time {
+  display: block;
+  margin: 5px 0 0;
+  color: #75827d;
+  font-size: 12px;
+}
+
+.valor-devolucao-pix {
+  color: #1d4437;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
 .rodape-dashboard {
   margin: 38px 0 24px;
   color: #82908a;
@@ -520,6 +560,12 @@ tbody tr:last-child td {
   .titulo-extrato {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .cartao-devolucao-pix {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
   }
 
   .filtros-extrato {
