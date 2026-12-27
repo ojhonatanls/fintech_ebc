@@ -147,6 +147,14 @@ struct ContentView: View {
                             }
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            if let status = transacao.status?.trimmingCharacters(
+                                in: .whitespacesAndNewlines
+                            ),
+                               !status.isEmpty {
+                                Text(status)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Text(transacao.criadaEm)
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
