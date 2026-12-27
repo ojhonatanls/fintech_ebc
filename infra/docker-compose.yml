@@ -67,6 +67,26 @@ services:
       retries: 10
       start_period: 30s
 
+  shard-router:
+    build:
+      context: ..
+      dockerfile: shard-router/Dockerfile
+    container_name: ebc-shard-router
+    restart: unless-stopped
+    environment:
+      EBC_SHARD_NODES: ${EBC_SHARD_NODES:-shard-primary=postgres:5432}
+      EBC_SHARD_REPLICAS: ${EBC_SHARD_REPLICAS:-128}
+      EBC_SHARD_ROUTER_PORT: 8090
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   dynamodb-local:
     image: amazon/dynamodb-local:2.5.4
     container_name: ebc-dynamodb-local
@@ -159,11 +179,17 @@ services:
       PIX_SERVICE_URI: http://core:8080
       CREDIT_SERVICE_URI: http://core:8080
       BFF_SERVICE_URI: http://bff-mobile:8083
+      EBC_SHARDS_ROUTING_ENABLED: "true"
+      EBC_SHARDS_ROUTER_URI: http://shard-router:8090
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8088}:8088"
     depends_on:
-      - core
-      - bff-mobile
+      core:
+        condition: service_started
+      bff-mobile:
+        condition: service_started
+      shard-router:
+        condition: service_healthy
 
   mailpit:
     image: axllent/mailpit:v1.20
@@ -182,6 +208,7 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       KAFKA_CONSUMER_GROUP: ebc-notification-worker
+      KAFKA_NOTIFICATION_TOPIC: ebc-notificacoes
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
       SMTP_FROM: no-reply@ebc.local
