@@ -378,6 +378,40 @@ class PixDevolucaoServiceTest {
     }
 
     @Test
+    void conservaUmCentavoNaDevolucaoEEmSeusLancamentosDePartidaDobrada() {
+        PixDevolucao concluida = devolucao(
+                504L,
+                "MED-PIX-104",
+                new BigDecimal("0.01"),
+                PixDevolucao.CONCLUIDA,
+                304L);
+        Transacao transacaoDevolucao = transacaoDevolucao(
+                304L,
+                "0.01",
+                CONTA_RECEBEDORA_ORIGINAL_ID,
+                CONTA_PAGADORA_ORIGINAL_ID);
+        prepararConsultaHistorico(
+                List.of(concluida),
+                List.of(transacaoDevolucao),
+                List.of(
+                        lancamento(304L, CONTA_RECEBEDORA_ORIGINAL_ID, "DEBITO", "0.01"),
+                        lancamento(304L, CONTA_PAGADORA_ORIGINAL_ID, "CREDITO", "0.01")),
+                new BigDecimal("0.01"));
+
+        PixDevolucaoHistorico historico = service.consultarHistorico(
+                "titular@ebc.com",
+                ORIGINAL_END_TO_END_ID,
+                0,
+                20);
+
+        assertEquals(new BigDecimal("100.00"), historico.valorOriginal());
+        assertEquals(new BigDecimal("0.01"), historico.valorDevolvido());
+        assertEquals(new BigDecimal("99.99"), historico.saldoDevolvivel());
+        assertTrue(historico.devolucoes().get(0).lancamentosConciliados());
+        assertEquals("MED-PIX-104", historico.devolucoes().get(0).refundId());
+    }
+
+    @Test
     void informaExcessoPersistidoSemTransformarSaldoNegativoEmZero() {
         prepararConsultaHistorico(
                 List.of(),
