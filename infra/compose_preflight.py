@@ -13,9 +13,12 @@ REQUIRED_SERVICES = {
     "dynamodb-init",
     "dynamodb-local",
     "kafka",
+    "mailpit",
     "postgres",
     "redis",
+    "shard-router",
     "session-events-worker",
+    "worker-notificacao",
 }
 ALLOWED_DEPENDENCY_CONDITIONS = {
     "service_completed_successfully",
@@ -32,6 +35,16 @@ REQUIRED_SESSION_WORKER_ENV = {
     "KAFKA_BOOTSTRAP_SERVERS",
     "KAFKA_SESSION_GROUP",
     "KAFKA_SESSION_TOPIC",
+}
+REQUIRED_NOTIFICATION_WORKER_ENV = {
+    "KAFKA_BOOTSTRAP_SERVERS",
+    "KAFKA_CONSUMER_GROUP",
+    "KAFKA_NOTIFICATION_TOPIC",
+    "SMTP_AUTH",
+    "SMTP_FROM",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_STARTTLS",
 }
 
 
@@ -55,6 +68,8 @@ def validate_compose(config: dict[str, Any]) -> dict[str, Any]:
     _validate_core_secrets(services)
     _validate_local_data_profile(services)
     _validate_session_worker(services)
+    _validate_shard_routing(services)
+    _validate_notification_worker(services)
 
     return {
         "serviceCount": len(services),
@@ -218,6 +233,65 @@ def _validate_session_worker(services: dict[str, Any]) -> None:
         or initializer.get("condition") != "service_completed_successfully"
     ):
         raise ComposePreflightError("Session worker must wait for DynamoDB initialization")
+
+
+def _validate_shard_routing(services: dict[str, Any]) -> None:
+    gateway = services["api-gateway"]
+    environment = gateway.get("environment", {})
+    if not isinstance(environment, dict):
+        raise ComposePreflightError("API Gateway environment must be a key-value map")
+    if environment.get("EBC_SHARDS_ROUTING_ENABLED") != "true":
+        raise ComposePreflightError("API Gateway shard routing must be enabled")
+    if environment.get("EBC_SHARDS_ROUTER_URI") != "http://shard-router:8090":
+        raise ComposePreflightError("API Gateway must use the internal shard-router endpoint")
+    dependencies = gateway.get("depends_on", {})
+    router = dependencies.get("shard-router") if isinstance(dependencies, dict) else None
+    if not isinstance(router, dict) or router.get("condition") != "service_healthy":
+        raise ComposePreflightError("API Gateway must wait for shard-router health")
+    shard_router = services["shard-router"]
+    router_environment = shard_router.get("environment", {})
+    if not isinstance(router_environment, dict):
+        raise ComposePreflightError("Shard router environment must be a key-value map")
+    node_config = router_environment.get("EBC_SHARD_NODES")
+    if not isinstance(node_config, str) or not node_config.strip():
+        raise ComposePreflightError("Shard router requires EBC_SHARD_NODES")
+    healthcheck = shard_router.get("healthcheck")
+    if not isinstance(healthcheck, dict) or not healthcheck.get("test"):
+        raise ComposePreflightError("Shard router requires a health check")
+
+
+def _validate_notification_worker(services: dict[str, Any]) -> None:
+    worker = services["worker-notificacao"]
+    environment = worker.get("environment", {})
+    if not isinstance(environment, dict):
+        raise ComposePreflightError("Notification worker environment must be a key-value map")
+    missing = {
+        name for name in REQUIRED_NOTIFICATION_WORKER_ENV
+        if not isinstance(environment.get(name), str)
+        or not environment[name].strip()
+    }
+    if missing:
+        raise ComposePreflightError(
+            "Notification worker is missing configuration: " + ", ".join(sorted(missing)))
+    if environment["KAFKA_BOOTSTRAP_SERVERS"] != "kafka:29092":
+        raise ComposePreflightError("Notification worker must use the internal Kafka listener")
+    if environment["SMTP_HOST"] != "mailpit":
+        raise ComposePreflightError("Notification worker must use the local Mailpit service")
+    try:
+        smtp_port = int(environment["SMTP_PORT"])
+    except ValueError:
+        raise ComposePreflightError("Notification worker SMTP_PORT must be a valid port") from None
+    if not 1 <= smtp_port <= 65535:
+        raise ComposePreflightError("Notification worker SMTP_PORT must be a valid port")
+    dependencies = worker.get("depends_on", {})
+    if not isinstance(dependencies, dict):
+        raise ComposePreflightError("Notification worker dependencies must declare readiness")
+    kafka = dependencies.get("kafka")
+    mailpit = dependencies.get("mailpit")
+    if not isinstance(kafka, dict) or kafka.get("condition") != "service_healthy":
+        raise ComposePreflightError("Notification worker must wait for Kafka health")
+    if not isinstance(mailpit, dict) or mailpit.get("condition") != "service_started":
+        raise ComposePreflightError("Notification worker must wait for Mailpit startup")
 
 
 def main() -> int:
