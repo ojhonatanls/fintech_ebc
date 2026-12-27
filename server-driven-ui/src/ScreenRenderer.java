@@ -1,6 +1,7 @@
 package br.com.ebc.ui.sdui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -22,7 +23,7 @@ public class ScreenRenderer {
     private static final Pattern MOBILE_IDENTIFIER =
             Pattern.compile("[A-Za-z][A-Za-z0-9_-]{0,63}");
     private static final Set<String> MOBILE_COMPONENT_TYPES = Set.of(
-            "text", "balance", "account-list", "transaction-list");
+            "text", "balance", "account-list", "transaction-list", "pix-refund-list");
 
     public String renderHomeScreen(JsonNode serverConfig) {
         if (serverConfig == null || !serverConfig.isObject()) {
@@ -112,6 +113,7 @@ public class ScreenRenderer {
         BigDecimal totalBalance = numeroMobileObrigatorio(feed, "saldoTotal");
         JsonNode accounts = arrayMobileObrigatorio(feed, "contas");
         JsonNode transactions = arrayMobileObrigatorio(feed, "ultimasTransacoes");
+        JsonNode refundNotifications = arrayMobileOptional(feed, "pixDevolucoes");
         JsonNode components = screenConfig.get("components");
         if (components == null || !components.isArray()
                 || components.isEmpty() || components.size() > MAX_MOBILE_COMPONENTS) {
@@ -142,8 +144,11 @@ public class ScreenRenderer {
                         componentId, component, totalBalance));
             } else if ("account-list".equals(type)) {
                 xml.append(renderAccountList(componentId, component, accounts));
-            } else {
+            } else if ("transaction-list".equals(type)) {
                 xml.append(renderTransactionList(componentId, component, transactions));
+            } else {
+                xml.append(renderPixRefundList(
+                        componentId, component, refundNotifications));
             }
         }
         return xml.append("</Screen>").toString();
@@ -258,9 +263,70 @@ public class ScreenRenderer {
         return xml.append("</Transactions>").toString();
     }
 
+    private String renderPixRefundList(
+            String componentId,
+            JsonNode component,
+            JsonNode refunds) {
+        String label = textoObrigatorio(component, "title", MAX_TITULO_TAMANHO);
+        String emptyLabel = textoOpcional(
+                component,
+                "emptyLabel",
+                "Nenhuma devolucao PIX disponivel",
+                MAX_TITULO_TAMANHO);
+        int limit = limiteMobile(component);
+        StringBuilder xml = new StringBuilder("<PixRefunds id=\"")
+                .append(escaparXml(componentId))
+                .append("\"><Label>")
+                .append(escaparXml(label))
+                .append("</Label>");
+        Set<String> refundIds = new HashSet<>();
+        for (int index = 0; index < refunds.size(); index++) {
+            JsonNode refund = refunds.get(index);
+            String refundId = textoObrigatorio(refund, "refundId", 100);
+            if (!refundIds.add(refundId)) {
+                throw new IllegalArgumentException(
+                        "Identificador de devolucao duplicado no feed");
+            }
+            inteiroPositivoObrigatorio(refund, "transacaoOriginalId");
+            BigDecimal amount = numeroMobileObrigatorio(refund, "valor");
+            if (amount.signum() <= 0) {
+                throw new IllegalArgumentException("Valor de devolucao PIX invalido");
+            }
+            String status = textoObrigatorio(refund, "status", 32);
+            String createdAt = textoObrigatorio(refund, "criadaEm", 40);
+            validarDataHoraLocal(createdAt);
+            if (index < limit) {
+                xml.append("<PixRefund id=\"")
+                        .append(escaparXml(refundId))
+                        .append("\"><Amount currency=\"BRL\">")
+                        .append(escaparXml(formatarDecimal(amount)))
+                        .append("</Amount><Status>")
+                        .append(escaparXml(status))
+                        .append("</Status><CreatedAt>")
+                        .append(escaparXml(createdAt))
+                        .append("</CreatedAt></PixRefund>");
+            }
+        }
+        if (refunds.isEmpty()) {
+            xml.append("<Empty>").append(escaparXml(emptyLabel)).append("</Empty>");
+        }
+        return xml.append("</PixRefunds>").toString();
+    }
+
     private JsonNode arrayMobileObrigatorio(JsonNode node, String field) {
         JsonNode value = node.get(field);
         if (value == null || !value.isArray() || value.size() > MAX_FEED_ENTRIES) {
+            throw new IllegalArgumentException("Lista mobile invalida: " + field);
+        }
+        return value;
+    }
+
+    private JsonNode arrayMobileOptional(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return JsonNodeFactory.instance.arrayNode();
+        }
+        if (!value.isArray() || value.size() > MAX_FEED_ENTRIES) {
             throw new IllegalArgumentException("Lista mobile invalida: " + field);
         }
         return value;
