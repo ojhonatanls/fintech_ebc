@@ -46,16 +46,26 @@ public final class SessionConsumerRunner {
             try (KafkaSessionConsumer consumer = KafkaSessionConsumerFactory.create(
                     bootstrapServers, groupId, topic, processor)) {
                 while (!Thread.currentThread().isInterrupted()) {
-                    int received = consumer.pollAndApply();
-                    if (received > 0) {
+                    try {
+                        KafkaSessionConsumer.BatchResult batch =
+                                consumer.pollAndApplyDetailed();
+                        if (batch.readCount() > 0) {
+                            LOG.log(System.Logger.Level.INFO,
+                                    "EBC_SES_BATCH read={0} applied={1} duplicate={2} stale={3}",
+                                    batch.readCount(),
+                                    batch.appliedCount(),
+                                    batch.duplicateCount(),
+                                    batch.staleCount());
+                        }
+                    } catch (RuntimeException failure) {
                         TransactionMetricsSnapshot snapshot =
                                 processor.metricsSnapshot(Instant.now());
-                        LOG.log(System.Logger.Level.INFO,
-                                "EBC_SES_BATCH read={0} applied={1} duplicate={2} stale={3}",
-                                received,
-                                snapshot.sessionEventAppliedCount(),
-                                snapshot.sessionEventDuplicateCount(),
-                                snapshot.sessionEventStaleCount());
+                        LOG.log(System.Logger.Level.ERROR,
+                                "EBC_SES_BATCH_ABORTED conflicts={0} commitFailures={1} failure={2}",
+                                snapshot.sessionEventConflictCount(),
+                                snapshot.sessionBatchCommitFailureCount(),
+                                sessionFailureCode(failure));
+                        throw failure;
                     }
                 }
             }
@@ -89,5 +99,13 @@ public final class SessionConsumerRunner {
     private static String environmentOrDefault(String name, String defaultValue) {
         String value = System.getenv(name);
         return value == null || value.isBlank() ? defaultValue : value;
+    }
+
+    private static String sessionFailureCode(RuntimeException failure) {
+        if (failure instanceof IllegalStateException
+                && "EBC_SES_VERSION_CONFLICT".equals(failure.getMessage())) {
+            return "EBC_SES_VERSION_CONFLICT";
+        }
+        return failure.getClass().getSimpleName();
     }
 }
