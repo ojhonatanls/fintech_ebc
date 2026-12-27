@@ -16,6 +16,8 @@ public record TransactionMetricsSnapshot(
         long sessionEventAppliedCount,
         long sessionEventDuplicateCount,
         long sessionEventStaleCount,
+        long sessionEventConflictCount,
+        long sessionBatchCommitFailureCount,
         long pixMedRefundReconciliationCount,
         long pixMedRefundDivergenceCount,
         BigDecimal pixMedRefundAbsoluteVariance) {
