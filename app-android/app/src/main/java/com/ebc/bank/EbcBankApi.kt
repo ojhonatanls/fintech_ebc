@@ -65,7 +65,9 @@ class EbcBankApi(private val baseUrl: String) {
                     ?: optionalText(transaction, "tipo")
                     ?: throw BankApiException(null, "O servico retornou uma transacao sem descricao.")
                 val amount = requiredAmount(transaction, "valor")
-                "$description · R$ $amount"
+                val status = optionalText(transaction, "status")
+                    ?.let { "Status: $it" }
+                listOfNotNull(description, status, "R$ $amount").joinToString(" · ")
             }
         )
     }
