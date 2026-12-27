@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 from typing import Iterable, Mapping, Protocol
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 
@@ -317,6 +318,10 @@ class BacenReportReconciler:
         review_queue: PixMedReviewQueue,
     ) -> Mapping[str, object]:
         result = self.reconcile_events(regulatory_report, settlement_events)
+        try:
+            expected_submission_id = str(UUID(submission_id))
+        except (TypeError, ValueError, AttributeError):
+            raise ValueError("submission_id must be a UUID") from None
         response = ledger_client.submit_pix_med_refund_reconciliation(
             result.reference_date.isoformat(),
             submission_id,
@@ -328,6 +333,10 @@ class BacenReportReconciler:
         )
         if not isinstance(response, Mapping):
             raise TypeError("ledger client must return a reconciliation mapping")
+        if response.get("submissionId") != expected_submission_id:
+            raise ValueError("ledger response belongs to another PIX MED submission")
+        if response.get("sourceDigest") != result.source_digest:
+            raise ValueError("ledger response has a different PIX MED source digest")
         review_queue.enqueue_pix_med_reconciliation(response)
         return response
 
