@@ -48,7 +48,7 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
             f"{len(value.encode('utf-8'))}:{value}\n"
             for value in values
         )
-        return {
+        event = {
             "schemaVersion": "1.0",
             "eventType": "PIX_MED_REFUND_STATUS_V1",
             "notificationId": f"pix-med-refund:{refund_id}",
@@ -58,6 +58,13 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
             "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             "payload": payload,
         }
+        event["statusSequence"] = {
+            "ACCEPTED": 1,
+            "PROCESSING": 2,
+            "REJECTED": 3,
+            "COMPLETED": 3,
+        }[status]
+        return event
 
     def test_consumes_java_settlement_batch_contract(self):
         transactions = [
@@ -381,6 +388,7 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
         )
         completed["payload"]["compatField"] = None
         completed["legacyExtra"] = {"producer": "older-core"}
+        del accepted["statusSequence"]
 
         report = BacenRegulatoryETL().build_report_from_settlement_events(
             "12345678",
@@ -405,6 +413,94 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
                 "12345678",
                 date(2026, 12, 4),
                 [event],
+            )
+
+    def test_rejects_med_status_sequence_mismatch_and_terminal_replay_conflict(self):
+        mismatch = self._med_event(
+            "MED-004",
+            "COMPLETED",
+            "2026-12-04T15:00:00Z",
+        )
+        mismatch["statusSequence"] = 2
+        rejected = self._med_event(
+            "MED-005",
+            "REJECTED",
+            "2026-12-04T15:00:00Z",
+        )
+        completed = self._med_event(
+            "MED-005",
+            "COMPLETED",
+            "2026-12-04T15:01:00Z",
+        )
+
+        with self.assertRaisesRegex(ValueError, "invalid status sequence"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [mismatch],
+            )
+        with self.assertRaisesRegex(ValueError, "same sequence"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [rejected, completed],
+            )
+
+    def test_binds_daily_evidence_object_to_the_regulatory_report_digest(self):
+        object_digest = "d" * 64
+        manifest = {
+            "eventType": "PIX_MED_REFUND_EVIDENCE_BATCH_V1",
+            "reference_date": "2026-12-04",
+            "statusEventCount": 3,
+            "retentionScope": "PIX_MED_CASE_EVIDENCE",
+            "objectKey": (
+                "settlements/pix-med/reference_date=2026-12-04/"
+                f"batch=med-20261204/{object_digest}.jsonl"
+            ),
+            "objectSha256": object_digest,
+        }
+
+        report = BacenRegulatoryETL().build_report_from_settlement_events(
+            "12345678",
+            date(2026, 12, 4),
+            [
+                self._med_event(
+                    "MED-EVIDENCE",
+                    "COMPLETED",
+                    "2026-12-04T15:00:00Z",
+                )
+            ],
+            evidence_manifest=manifest,
+        )
+        payload = report.as_dict()
+        report_digest = payload.pop("reportDigest")
+
+        self.assertEqual(manifest["objectKey"], payload["evidenceObjectKey"])
+        self.assertEqual(object_digest, payload["evidenceObjectSha256"])
+        self.assertIn(manifest["objectKey"], report.to_csv())
+        self.assertEqual(
+            hashlib.sha256(
+                json.dumps(
+                    payload,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest(),
+            report_digest,
+        )
+
+        manifest["objectKey"] = manifest["objectKey"].replace(
+            "2026-12-04",
+            "2026-12-05",
+        )
+        with self.assertRaisesRegex(ValueError, "outside its partition"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [],
+                evidence_manifest=manifest,
             )
 
     def test_assigns_utc_midnight_records_to_the_brazil_calendar_day(self):
