@@ -103,6 +103,16 @@
  :db/cardinality :db.cardinality/one
  :db/index true
  :db.install/_attribute :db.part/db}
+{:db/ident :transaction/card-authorization-status
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
+{:db/ident :transaction/risk-assessment-digest
+ :db/valueType :db.type/string
+ :db/cardinality :db.cardinality/one
+ :db/index true
+ :db.install/_attribute :db.part/db}
 {:db/ident :transaction/fatura-id
  :db/valueType :db.type/uuid
  :db/cardinality :db.cardinality/one
