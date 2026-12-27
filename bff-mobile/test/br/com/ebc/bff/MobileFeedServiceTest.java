@@ -108,6 +108,213 @@ class MobileFeedServiceTest {
     }
 
     @Test
+    void buscaSegundaPaginaDeduplicaReentregaEOrdenaPorData() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://core.test/contas/minhas"))
+                .andRespond(withSuccess("""
+                        [{"id":41,"agencia":"0001","numero":"12345","saldo":80.00,"status":"ATIVA"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://core.test/extrato/12345"))
+                .andRespond(withSuccess("""
+                        [{"id":101,"contaDestinoId":41,"valor":10.00,"tipo":"PIX",
+                          "status":"CONCLUIDA","nossoNumero":"E2E-RECEBIDO",
+                          "criadoEm":"2026-12-26T10:00:00"}]
+                        """, MediaType.APPLICATION_JSON));
+        StringBuilder primeiraPagina = new StringBuilder("""
+                {"transacaoOriginalId":101,"valorOriginal":10.00,
+                 "valorDevolvido":0.11,"saldoDevolvivel":9.89,
+                 "excedeValorOriginal":false,"totalSolicitacoes":11,"pagina":0,
+                 "tamanhoPagina":10,"devolucoes":[
+                """);
+        for (int index = 0; index < 10; index++) {
+            if (index > 0) {
+                primeiraPagina.append(',');
+            }
+            primeiraPagina.append("""
+                    {"refundId":"MED-%d","valor":0.01,"motivo":"FRAUD",
+                     "transacaoDevolucaoId":%d,
+                     "status":"CONCLUIDA","criadaEm":"2026-12-26T10:%02d:00"}
+                    """.formatted(index, 2_000 + index, index));
+        }
+        primeiraPagina.append("]}");
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=0&tamanhoPagina=10"))
+                .andRespond(withSuccess(primeiraPagina.toString(), MediaType.APPLICATION_JSON));
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=1&tamanhoPagina=10"))
+                .andRespond(withSuccess("""
+                        {
+                          "transacaoOriginalId":101,
+                          "valorOriginal":10.00,
+                          "valorDevolvido":0.11,
+                          "saldoDevolvivel":9.89,
+                          "excedeValorOriginal":false,
+                          "totalSolicitacoes":11,
+                          "pagina":1,
+                          "tamanhoPagina":10,
+                          "devolucoes":[
+                            {"refundId":"MED-0","valor":0.01,"motivo":"FRAUD",
+                             "transacaoDevolucaoId":2000,
+                             "status":"CONCLUIDA","criadaEm":"2026-12-26T10:00:00"},
+                            {"refundId":"MED-10","valor":0.01,"motivo":"FRAUD",
+                             "transacaoDevolucaoId":2010,
+                             "status":"CONCLUIDA","criadaEm":"2026-12-26T10:10:00"}
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        MobileFeedResponse response = new MobileFeedService(builder, "http://core.test")
+                .carregarHomeFeed("Bearer session-31");
+
+        assertEquals(11, response.pixDevolucoes().size());
+        assertEquals("MED-10", response.pixDevolucoes().get(0).refundId());
+        assertEquals(1L, response.pixDevolucoes().stream()
+                .filter(item -> item.refundId().equals("MED-0"))
+                .count());
+        assertEquals(0, response.pixDevolucoes().stream()
+                .map(MobileFeedResponse.PixDevolucaoResumo::valor)
+                .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add)
+                .compareTo(new java.math.BigDecimal("0.11")));
+        server.verify();
+    }
+
+    @Test
+    void rejeitaHistoricoCujoResumoNaoConservaValorOriginal() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://core.test/contas/minhas"))
+                .andRespond(withSuccess("""
+                        [{"id":41,"agencia":"0001","numero":"12345","saldo":80.00,"status":"ATIVA"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://core.test/extrato/12345"))
+                .andRespond(withSuccess("""
+                        [{"id":101,"contaDestinoId":41,"valor":10.00,"tipo":"PIX",
+                          "status":"CONCLUIDA","nossoNumero":"E2E-RECEBIDO",
+                          "criadoEm":"2026-12-26T10:00:00"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=0&tamanhoPagina=10"))
+                .andRespond(withSuccess("""
+                        {"transacaoOriginalId":101,"valorOriginal":10.00,
+                         "valorDevolvido":0.01,"saldoDevolvivel":10.00,
+                         "devolucoes":[]}
+                        """, MediaType.APPLICATION_JSON));
+
+        MobileFeedService service = new MobileFeedService(builder, "http://core.test");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.carregarHomeFeed("Bearer session-31"));
+        server.verify();
+    }
+
+    @Test
+    void naoApresentaDevolucaoConcluidaSemLancamentoPersistido() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://core.test/contas/minhas"))
+                .andRespond(withSuccess("""
+                        [{"id":41,"agencia":"0001","numero":"12345","saldo":80.00,"status":"ATIVA"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://core.test/extrato/12345"))
+                .andRespond(withSuccess("""
+                        [{"id":101,"contaDestinoId":41,"valor":10.00,"tipo":"PIX",
+                          "status":"CONCLUIDA","nossoNumero":"E2E-RECEBIDO",
+                          "criadoEm":"2026-12-26T10:00:00"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=0&tamanhoPagina=10"))
+                .andRespond(withSuccess("""
+                        {"transacaoOriginalId":101,"totalSolicitacoes":1,"pagina":0,
+                         "tamanhoPagina":10,"devolucoes":[
+                           {"refundId":"MED-SEM-LANCAMENTO","valor":0.01,
+                            "status":"CONCLUIDA","criadaEm":"2026-12-26T10:02:00"}
+                         ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        MobileFeedService service = new MobileFeedService(builder, "http://core.test");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.carregarHomeFeed("Bearer session-31"));
+        server.verify();
+    }
+
+    @Test
+    void rejeitaPaginaQueNaoRespeitaOTamanhoSolicitado() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://core.test/contas/minhas"))
+                .andRespond(withSuccess("""
+                        [{"id":41,"agencia":"0001","numero":"12345","saldo":80.00,"status":"ATIVA"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://core.test/extrato/12345"))
+                .andRespond(withSuccess("""
+                        [{"id":101,"contaDestinoId":41,"valor":10.00,"tipo":"PIX",
+                          "status":"CONCLUIDA","nossoNumero":"E2E-RECEBIDO",
+                          "criadoEm":"2026-12-26T10:00:00"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=0&tamanhoPagina=10"))
+                .andRespond(withSuccess("""
+                        {"transacaoOriginalId":101,"totalSolicitacoes":11,"pagina":0,
+                         "tamanhoPagina":5,"devolucoes":[]}
+                        """, MediaType.APPLICATION_JSON));
+
+        MobileFeedService service = new MobileFeedService(builder, "http://core.test");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.carregarHomeFeed("Bearer session-31"));
+        server.verify();
+    }
+
+    @Test
+    void aceitaResumoNuloDeContratoAntigoComCamposExtras() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://core.test/contas/minhas"))
+                .andRespond(withSuccess("""
+                        [{"id":41,"agencia":"0001","numero":"12345","saldo":80.00,"status":"ATIVA"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("http://core.test/extrato/12345"))
+                .andRespond(withSuccess("""
+                        [{"id":101,"contaDestinoId":41,"valor":10.00,"tipo":"PIX",
+                          "status":"CONCLUIDA","nossoNumero":"E2E-RECEBIDO",
+                          "criadoEm":"2026-12-26T10:00:00"}]
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo(
+                        "http://core.test/pix/devolucoes/E2E-RECEBIDO?pagina=0&tamanhoPagina=10"))
+                .andRespond(withSuccess("""
+                        {
+                          "transacaoOriginalId":101,
+                          "valorOriginal":null,
+                          "valorDevolvido":null,
+                          "saldoDevolvivel":null,
+                          "excedeValorOriginal":null,
+                          "totalSolicitacoes":1,
+                          "pagina":0,
+                          "tamanhoPagina":10,
+                          "campoLegado":"compat",
+                          "devolucoes":[
+                            {"refundId":"MED-LEGADO","valor":0.01,"motivo":null,
+                             "status":"PROCESSANDO","criadaEm":"2026-12-26T10:02:00",
+                             "campoAdicional":null}
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        MobileFeedResponse response = new MobileFeedService(builder, "http://core.test")
+                .carregarHomeFeed("Bearer session-31");
+
+        assertEquals(1, response.pixDevolucoes().size());
+        assertEquals(0, response.pixDevolucoes().get(0).valor()
+                .compareTo(new java.math.BigDecimal("0.01")));
+        server.verify();
+    }
+
+    @Test
     void rejeitaHistoricoDeDevolucaoComValorSemCentavosValidos() {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
