@@ -28,6 +28,7 @@ def _refund_event(
     status="ACCEPTED",
     reason="OPERATIONAL_FAILURE",
     processed_at="2026-12-07T10:15:30Z",
+    status_sequence=None,
 ):
     channels = ["push"]
     if status != "PROCESSING" or reason == "FRAUD":
@@ -68,6 +69,12 @@ def _refund_event(
         "priority": priority,
         "payload": payload,
     }
+    event["statusSequence"] = status_sequence if status_sequence is not None else {
+        "ACCEPTED": 1,
+        "PROCESSING": 2,
+        "REJECTED": 3,
+        "COMPLETED": 3,
+    }[status]
     values = (
         event["schemaVersion"],
         event["eventType"],
@@ -762,6 +769,71 @@ class BffMobileTest(unittest.TestCase):
             ]),
         ).aggregate("customer-77")
         self.assertEqual("unavailable", foreign_home.sections["pixRefunds"].status)
+
+    def test_reduces_out_of_order_med_states_to_one_cent_position(self):
+        completed = _refund_event(
+            amount="0.01",
+            status="COMPLETED",
+            processed_at="2026-12-07T10:19:00Z",
+        )
+        accepted = _refund_event(
+            amount="0.01",
+            status="ACCEPTED",
+            processed_at="2026-12-07T10:15:00Z",
+        )
+        processing = _refund_event(
+            amount="0.01",
+            status="PROCESSING",
+            processed_at="2026-12-07T10:17:00Z",
+        )
+
+        home = MobileHomeAggregator(
+            HomeSource(),
+            pix_refund_source=PixRefundSource([
+                completed,
+                accepted,
+                processing,
+                copy.deepcopy(completed),
+            ]),
+        ).aggregate("customer-77")
+
+        refunds = home.sections["pixRefunds"].data
+        self.assertEqual(1, refunds["totalCount"])
+        self.assertEqual(1, refunds["completedCount"])
+        self.assertEqual("0.01", refunds["totalAmount"])
+        self.assertEqual("COMPLETED", refunds["items"][0]["status"])
+        self.assertEqual(3, refunds["items"][0]["statusSequence"])
+
+    def test_rejects_conflicting_terminal_states_at_the_same_sequence(self):
+        home = MobileHomeAggregator(
+            HomeSource(),
+            pix_refund_source=PixRefundSource([
+                _refund_event(status="COMPLETED"),
+                _refund_event(status="REJECTED"),
+            ]),
+        ).aggregate("customer-77")
+
+        self.assertEqual("unavailable", home.sections["pixRefunds"].status)
+
+    def test_keeps_legacy_refund_payloads_and_rejects_sequence_mismatch(self):
+        legacy = _refund_event(amount="0.01")
+        del legacy["statusSequence"]
+        legacy["legacyField"] = None
+        legacy["payload"]["compatField"] = None
+        legacy_home = MobileHomeAggregator(
+            HomeSource(),
+            pix_refund_source=PixRefundSource([legacy]),
+        ).aggregate("customer-77")
+        mismatch_home = MobileHomeAggregator(
+            HomeSource(),
+            pix_refund_source=PixRefundSource([
+                _refund_event(status="COMPLETED", status_sequence=2),
+            ]),
+        ).aggregate("customer-77")
+
+        self.assertEqual("available", legacy_home.sections["pixRefunds"].status)
+        self.assertEqual("0.01", legacy_home.sections["pixRefunds"].data["totalAmount"])
+        self.assertEqual("unavailable", mismatch_home.sections["pixRefunds"].status)
 
     def test_limits_mobile_items_while_aggregating_a_thousand_refunds(self):
         events = [
