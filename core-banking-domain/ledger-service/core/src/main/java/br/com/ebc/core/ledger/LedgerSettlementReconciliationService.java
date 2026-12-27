@@ -45,6 +45,8 @@ public class LedgerSettlementReconciliationService {
     private static final Pattern BATCH_ID_PATTERN =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}");
     private static final Pattern DIGEST_PATTERN = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern RISK_ASSESSMENT_DIGEST_PATTERN =
+            Pattern.compile("[0-9a-f]{64}");
     private static final Pattern SIGNATURE_PATTERN = Pattern.compile("[0-9a-f]{64}");
     private static final int MAXIMUM_STATEMENT_SIZE = 50_000;
 
@@ -102,6 +104,10 @@ public class LedgerSettlementReconciliationService {
             if (!prior.getInputDigest().equals(inputDigest)) {
                 throw new BusinessException(
                         "Identificador de submissao ja utilizado com outro extrato");
+            }
+            if (!Objects.equals(prior.getSourceDigest(), batch.getSourceDigest())) {
+                throw new IllegalStateException(
+                        "Submissao persistida aponta para outro fingerprint do lote.");
             }
             return response(
                     batch,
@@ -378,7 +384,7 @@ public class LedgerSettlementReconciliationService {
                         "Linha bancaria invalida na posicao " + (index + 1));
             }
             String rail = entry.rail().trim().toUpperCase(Locale.ROOT);
-            if (!"PIX".equals(rail) && !"TED".equals(rail)) {
+            if (!"PIX".equals(rail) && !"TED".equals(rail) && !"CARD".equals(rail)) {
                 throw new BusinessException(
                         "Modalidade bancaria nao suportada na linha " + (index + 1));
             }
@@ -442,10 +448,21 @@ public class LedgerSettlementReconciliationService {
         }
         String canonical = items.stream()
                 .sorted(Comparator.comparing(LedgerSettlementBatchItem::getTransacaoId))
-                .map(item -> item.getTransacaoId()
-                        + "|" + item.getRail()
-                        + "|" + item.getAmount().toPlainString()
-                        + "|" + item.getSettledAt())
+                .map(item -> {
+                    String row = item.getTransacaoId()
+                            + "|" + item.getRail()
+                            + "|" + item.getAmount().toPlainString()
+                            + "|" + item.getSettledAt();
+                    String riskDigest = item.getRiskAssessmentDigest();
+                    if (riskDigest != null
+                            && (!"CARD".equals(item.getRail())
+                            || !RISK_ASSESSMENT_DIGEST_PATTERN.matcher(
+                                    riskDigest).matches())) {
+                        throw new IllegalStateException(
+                                "Digest de risco invalido nos itens do lote.");
+                    }
+                    return riskDigest == null ? row : row + "|risk:" + riskDigest;
+                })
                 .collect(Collectors.joining("\n"));
         if (!sha256(canonical).equals(batch.getSourceDigest())) {
             throw new IllegalStateException(
@@ -514,6 +531,10 @@ public class LedgerSettlementReconciliationService {
             line.setTransacaoId(transactionId);
             line.setExpectedRail(expectedRail);
             line.setObservedRail(observedRail);
+            String riskDigest = expected == null
+                    ? null
+                    : expected.getRiskAssessmentDigest();
+            line.setRiskAssessmentDigest(riskDigest);
             line.setExpectedAmount(expectedAmount);
             line.setObservedAmount(observedAmount);
             line.setObservedCount(observed.size());
@@ -528,7 +549,8 @@ public class LedgerSettlementReconciliationService {
                     expectedAmount,
                     observedAmount,
                     observed.size(),
-                    variance));
+                    variance,
+                    riskDigest));
         }
 
         BigDecimal netVariance = expectedVolume.subtract(observedVolume)
@@ -626,7 +648,8 @@ public class LedgerSettlementReconciliationService {
                         line.getExpectedAmount(),
                         line.getObservedAmount(),
                         line.getObservedCount(),
-                        line.getVariance()))
+                        line.getVariance(),
+                        line.getRiskAssessmentDigest()))
                 .toList();
         return new SettlementReconciliationResponse(
                 reconciliation.getReconciliationId(),
