@@ -77,8 +77,124 @@ class CardAuthorizationAnalyticsPublisherTest {
                 event.get("sourceDigest"));
         assertFalse(event.containsKey("cardToken"));
         assertFalse(event.containsKey("authorizationCode"));
+        assertFalse(event.containsKey("riskAssessmentDigest"));
         assertFalse(event.toString().contains("token-sensitive-001"));
         assertFalse(event.toString().contains("AUTH-SENSITIVE-001"));
+    }
+
+    @Test
+    void vinculaDigestDaAvaliacaoAoEventoDeAutorizacao() {
+        List<Map<String, Object>> events = new ArrayList<>();
+        String digest = "a".repeat(64);
+        RiskAssessmentContract assessment = RiskAssessmentContract.fromMap(Map.of(
+                "transactionId", "card-tx-digest",
+                "decision", "APPROVE",
+                "score", 100,
+                "reason", "CLEAR",
+                "factors", List.of("LOW_AMOUNT"),
+                "alertTypes", List.of(),
+                "requiresManualReview", false,
+                "assessmentDigest", digest));
+        CardAuthorizationService service = service((token, amount) ->
+                new MastercardGateway.AuthorizationResponse(true, "AUTH-DIGEST", "00"));
+
+        service.authorizeAndPublishAnalytics(
+                request("card-tx-digest", "token-digest"),
+                assessment,
+                publisher(events::add, () -> "evt-card-digest"));
+
+        assertEquals(digest, events.get(0).get("riskAssessmentDigest"));
+        assertEquals(64, events.get(0).get("sourceDigest").toString().length());
+        assertThrows(IllegalArgumentException.class, () ->
+                RiskAssessmentContract.fromMap(Map.of(
+                        "transactionId", "card-tx-digest",
+                        "decision", "APPROVE",
+                        "score", 100,
+                        "reason", "CLEAR",
+                        "factors", List.of(),
+                        "alertTypes", List.of(),
+                        "requiresManualReview", false,
+                        "assessmentDigest", "short")));
+    }
+
+    @Test
+    void sourceDigestIncluiProvenienciaSemAlterarEventoLegado() {
+        List<Map<String, Object>> events = new ArrayList<>();
+        CardAuthorizationService service = service((token, amount) ->
+                new MastercardGateway.AuthorizationResponse(true, "AUTH-DIGEST", "00"));
+        CardAuthorizationAnalyticsPublisher publisher = publisher(
+                events::add,
+                () -> "evt-card-digest-replay");
+        RiskAuthorizationRequest request = request(
+                "card-tx-digest-replay",
+                "token-digest-replay");
+
+        service.authorizeAndPublishAnalytics(
+                request,
+                RiskAssessmentContract.fromMap(Map.of(
+                        "transactionId", "card-tx-digest-replay",
+                        "decision", "APPROVE",
+                        "score", 100,
+                        "reason", "CLEAR",
+                        "factors", List.of("LOW_AMOUNT"),
+                        "alertTypes", List.of(),
+                        "requiresManualReview", false,
+                        "assessmentDigest", "a".repeat(64))),
+                publisher);
+        String firstSourceDigest = (String) events.get(0).get("sourceDigest");
+        service.authorizeAndPublishAnalytics(
+                request,
+                RiskAssessmentContract.fromMap(Map.of(
+                        "transactionId", "card-tx-digest-replay",
+                        "decision", "APPROVE",
+                        "score", 100,
+                        "reason", "CLEAR",
+                        "factors", List.of("LOW_AMOUNT"),
+                        "alertTypes", List.of(),
+                        "requiresManualReview", false,
+                        "assessmentDigest", "b".repeat(64))),
+                publisher);
+
+        assertEquals(2, events.size());
+        assertEquals(
+                "a".repeat(64),
+                events.get(0).get("riskAssessmentDigest"));
+        assertEquals(
+                "b".repeat(64),
+                events.get(1).get("riskAssessmentDigest"));
+        assertFalse(firstSourceDigest.equals(events.get(1).get("sourceDigest")));
+    }
+
+    @Test
+    void rejeitaValorDaAvaliacaoDivergenteEAceitaNuloLegado() {
+        AtomicInteger networkCalls = new AtomicInteger();
+        CardAuthorizationService service = service((token, amount) -> {
+            networkCalls.incrementAndGet();
+            return new MastercardGateway.AuthorizationResponse(true, "AUTH-AMOUNT", "00");
+        });
+        Map<String, Object> payload = new java.util.HashMap<>(Map.of(
+                "transactionId", "card-tx-amount",
+                "decision", "APPROVE",
+                "score", 100,
+                "reason", "CLEAR",
+                "factors", List.of("LOW_AMOUNT"),
+                "alertTypes", List.of(),
+                "requiresManualReview", false,
+                "assessmentAmount", "125.51"));
+        RiskAssessmentContract mismatched =
+                RiskAssessmentContract.fromMap(payload);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                service.authorizeAndPublishAnalytics(
+                        request("card-tx-amount", "token-amount"),
+                        mismatched,
+                        publisher(event -> { }, () -> "evt-card-amount")));
+        assertEquals(0, networkCalls.get());
+
+        payload.put("assessmentAmount", null);
+        RiskAssessmentContract legacy =
+                RiskAssessmentContract.fromMap(payload);
+        assertFalse(legacy.asMap().containsKey("assessmentAmount"));
     }
 
     @Test
