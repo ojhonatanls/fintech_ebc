@@ -12,6 +12,12 @@ from typing import Callable, Protocol
 
 
 _CENT = Decimal("0.01")
+_PIX_REFUND_TRANSITIONS = {
+    "ACCEPTED": {"PROCESSING", "REJECTED", "COMPLETED"},
+    "PROCESSING": {"REJECTED", "COMPLETED"},
+    "REJECTED": set(),
+    "COMPLETED": set(),
+}
 
 
 class HomeDataSource(Protocol):
@@ -401,29 +407,61 @@ class MobileHomeAggregator:
     ) -> HomeSection:
         if not isinstance(payload, list) or len(payload) > 1000:
             raise ValueError("PIX refund events must be a bounded list")
-        records = []
-        seen_notifications: dict[str, str] = {}
-        seen_refunds = set()
+        histories: dict[str, list[dict[str, object]]] = {}
         for index, event in enumerate(payload, start=1):
             record = self._validate_pix_refund_event(
                 event,
                 customer_id,
                 index,
             )
-            notification_id = record["notificationId"]
-            digest = record["sourceDigest"]
-            previous_digest = seen_notifications.get(notification_id)
-            if previous_digest is not None:
-                if previous_digest != digest:
-                    raise ValueError("PIX refund notification ID has conflicting content")
+            history = histories.setdefault(record["refundId"], [])
+            if any(
+                previous["sourceDigest"] == record["sourceDigest"]
+                for previous in history
+            ):
                 continue
-            if record["refundId"] in seen_refunds:
-                raise ValueError("PIX refund events contain duplicate refund IDs")
-            seen_notifications[notification_id] = digest
-            seen_refunds.add(record["refundId"])
-            records.append(record)
+            if history:
+                identity = (
+                    record["transactionId"],
+                    record["amount"],
+                    record["reason"],
+                    record["protocol"],
+                )
+                if any(
+                    (
+                        prior["transactionId"],
+                        prior["amount"],
+                        prior["reason"],
+                        prior["protocol"],
+                    ) != identity
+                    for prior in history
+                ):
+                    raise ValueError("PIX refund history changes refund identity")
+                if any(
+                    prior["statusSequence"] == record["statusSequence"]
+                    for prior in history
+                ):
+                    raise ValueError("PIX refund history conflicts at the same sequence")
+            history.append(record)
+        records = []
+        for history in histories.values():
+            history.sort(key=lambda item: item["statusSequence"])
+            previous_status = None
+            for record in history:
+                if (
+                    previous_status is not None
+                    and record["status"] not in _PIX_REFUND_TRANSITIONS[previous_status]
+                ):
+                    raise ValueError("PIX refund status history is not monotonic")
+                previous_status = record["status"]
+            records.append(history[-1])
         records.sort(
-            key=lambda item: (item["processedAt"], item["notificationId"]),
+            key=lambda item: (
+                datetime.fromisoformat(
+                    item["processedAt"].replace("Z", "+00:00")
+                ),
+                item["notificationId"],
+            ),
             reverse=True,
         )
         pending_count = sum(
@@ -452,6 +490,7 @@ class MobileHomeAggregator:
             "items": [
                 {
                     "refundId": item["refundId"],
+                    "statusSequence": item["statusSequence"],
                     "status": item["status"],
                     "amount": item["amount"],
                     "reason": item["reason"],
@@ -480,7 +519,7 @@ class MobileHomeAggregator:
             "sourceDigest",
             "payload",
         }
-        if not isinstance(event, dict) or set(event) != event_fields:
+        if not isinstance(event, dict) or not event_fields.issubset(event):
             raise ValueError(
                 f"PIX refund event {event_number} has an unsupported shape"
             )
@@ -530,7 +569,7 @@ class MobileHomeAggregator:
             "protocol",
             "processedAt",
         }
-        if not isinstance(payload, dict) or set(payload) != payload_fields:
+        if not isinstance(payload, dict) or not payload_fields.issubset(payload):
             raise ValueError(
                 f"PIX refund event {event_number} has an invalid payload"
             )
@@ -562,6 +601,21 @@ class MobileHomeAggregator:
         }:
             raise ValueError(
                 f"PIX refund event {event_number} has an invalid status"
+            )
+        inferred_sequence = {
+            "ACCEPTED": 1,
+            "PROCESSING": 2,
+            "REJECTED": 3,
+            "COMPLETED": 3,
+        }[status]
+        status_sequence = event.get("statusSequence", inferred_sequence)
+        if (
+            isinstance(status_sequence, bool)
+            or not isinstance(status_sequence, int)
+            or status_sequence != inferred_sequence
+        ):
+            raise ValueError(
+                f"PIX refund event {event_number} has an invalid status sequence"
             )
         reason = payload.get("reason")
         if not isinstance(reason, str) or reason not in {
@@ -619,6 +673,7 @@ class MobileHomeAggregator:
             "refundId": refund_id,
             "transactionId": transaction_id,
             "amount": amount,
+            "statusSequence": status_sequence,
             "status": status,
             "reason": reason,
             "protocol": protocol,
