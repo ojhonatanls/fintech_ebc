@@ -88,11 +88,70 @@ class GatewayShardRoutingFilterTest {
                 MockServerHttpRequest.get("/api/ledger/accounts")
                         .header(GatewayShardRoutingFilter.TENANT_ID, "tenant-842")
                         .build());
+        AtomicInteger forwarded = new AtomicInteger();
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> filter.filter(exchange, ignored -> Mono.empty())
-                        .block(TIMEOUT));
+        filter.filter(exchange, ignored -> {
+            forwarded.incrementAndGet();
+            return Mono.empty();
+        }).block(TIMEOUT);
+
+        assertEquals(HttpStatus.BAD_GATEWAY, exchange.getResponse().getStatusCode());
+        assertEquals(0, forwarded.get());
+    }
+
+    @Test
+    void traduzIndisponibilidadeDoRoteadorSemEncaminharParaUmShardArbitrario() {
+        for (HttpStatus upstream : new HttpStatus[] {
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                HttpStatus.SERVICE_UNAVAILABLE,
+                HttpStatus.NOT_FOUND,
+                HttpStatus.BAD_REQUEST}) {
+            GatewayShardRoutingFilter filter = filterResponse(
+                    Mono.just(ClientResponse.create(upstream).build()),
+                    new AtomicInteger(),
+                    TIMEOUT);
+            MockServerWebExchange exchange = exchange(
+                    "ledger-service",
+                    MockServerHttpRequest.get("/api/ledger/accounts")
+                            .header(GatewayShardRoutingFilter.TENANT_ID, "tenant-842")
+                            .build());
+            AtomicInteger forwarded = new AtomicInteger();
+
+            filter.filter(exchange, ignored -> {
+                forwarded.incrementAndGet();
+                return Mono.empty();
+            }).block(TIMEOUT);
+
+            HttpStatus expected = upstream == HttpStatus.NOT_FOUND
+                    ? HttpStatus.NOT_FOUND
+                    : upstream.is5xxServerError()
+                            ? HttpStatus.SERVICE_UNAVAILABLE
+                            : HttpStatus.BAD_GATEWAY;
+            assertEquals(expected, exchange.getResponse().getStatusCode());
+            assertEquals(0, forwarded.get());
+        }
+    }
+
+    @Test
+    void devolveGatewayTimeoutQuandoOShardRouterNaoResponde() {
+        GatewayShardRoutingFilter filter = filterResponse(
+                Mono.never(),
+                new AtomicInteger(),
+                Duration.ofMillis(30));
+        MockServerWebExchange exchange = exchange(
+                "ledger-service",
+                MockServerHttpRequest.get("/api/ledger/accounts")
+                        .header(GatewayShardRoutingFilter.TENANT_ID, "tenant-842")
+                        .build());
+        AtomicInteger forwarded = new AtomicInteger();
+
+        filter.filter(exchange, ignored -> {
+            forwarded.incrementAndGet();
+            return Mono.empty();
+        }).block(TIMEOUT);
+
+        assertEquals(HttpStatus.GATEWAY_TIMEOUT, exchange.getResponse().getStatusCode());
+        assertEquals(0, forwarded.get());
     }
 
     @Test
@@ -141,24 +200,34 @@ class GatewayShardRoutingFilterTest {
     private GatewayShardRoutingFilter filter(
             String body,
             AtomicInteger routerCalls) {
+        return filterResponse(
+                Mono.just(ClientResponse.create(HttpStatus.OK)
+                        .header(
+                                "Content-Type",
+                                MediaType.APPLICATION_JSON_VALUE)
+                        .body(body)
+                        .build()),
+                routerCalls,
+                TIMEOUT);
+    }
+
+    private GatewayShardRoutingFilter filterResponse(
+            Mono<ClientResponse> response,
+            AtomicInteger routerCalls,
+            Duration timeout) {
         WebClient client = WebClient.builder()
                 .exchangeFunction(request -> {
                     routerCalls.incrementAndGet();
                     assertEquals(
                             "/v1/tenant-routes",
                             request.url().getPath());
-                    return Mono.just(ClientResponse.create(HttpStatus.OK)
-                            .header(
-                                    "Content-Type",
-                                    MediaType.APPLICATION_JSON_VALUE)
-                            .body(body)
-                            .build());
+                    return response;
                 })
                 .build();
         return new GatewayShardRoutingFilter(
                 client,
                 "ledger-service",
-                TIMEOUT);
+                timeout);
     }
 
     private MockServerWebExchange exchange(
