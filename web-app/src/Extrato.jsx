@@ -1,5 +1,9 @@
 import { useMemo, useState } from "react";
 import { autenticar, carregarFeedMobile } from "./api";
+import {
+  filtrarDevolucoesPix,
+  rotuloStatusDevolucaoPix,
+} from "./pix-refund-feed";
 import "./Extrato.css";
 
 const moeda = new Intl.NumberFormat("pt-BR", {
@@ -50,6 +54,17 @@ function Extrato() {
         && periodoCorresponde
         && (!consulta || conteudo.includes(consulta));
     });
+  }, [feed, contaSelecionada, busca, periodo]);
+  const devolucoesPix = useMemo(() => {
+    const agora = Date.now();
+    const inicioPeriodo = periodo === "todos"
+      ? null
+      : agora - Number(periodo) * 24 * 60 * 60 * 1000;
+    return filtrarDevolucoesPix(
+      feed?.pixDevolucoes,
+      feed?.ultimasTransacoes,
+      { contaSelecionada, busca, inicioPeriodo, agora },
+    );
   }, [feed, contaSelecionada, busca, periodo]);
 
   async function entrar(event) {
@@ -353,6 +368,51 @@ function Extrato() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </section>
+        <section className="secao" aria-labelledby="titulo-devolucoes-pix">
+          <div className="titulo-secao titulo-extrato">
+            <div>
+              <p className="sobretitulo">DEVOLUCOES</p>
+              <h2 id="titulo-devolucoes-pix">Historico de devolucoes PIX</h2>
+            </div>
+            <span>
+              {devolucoesPix.length} {devolucoesPix.length === 1
+                ? "devolucao"
+                : "devolucoes"}
+            </span>
+          </div>
+          {devolucoesPix.length === 0 ? (
+            <p className="estado-vazio">
+              {filtrosAtivos
+                ? "Nenhuma devolucao PIX corresponde aos filtros."
+                : "Nenhuma devolucao PIX recente."}
+            </p>
+          ) : (
+            <div className="lista-devolucoes-pix">
+              {devolucoesPix.map((devolucao) => (
+                <article className="cartao-devolucao-pix" key={devolucao.refundId}>
+                  <div className="dados-devolucao-pix">
+                    <p className="sobretitulo">
+                      Devolucao PIX
+                    </p>
+                    <h3>{rotuloStatusDevolucaoPix(devolucao.status)}</h3>
+                    <p className="referencia-devolucao-pix">
+                      Transacao original {devolucao.transacaoOriginalId}
+                    </p>
+                    <p className="referencia-devolucao-pix">
+                      Protocolo {devolucao.refundId}
+                    </p>
+                    <time dateTime={devolucao.criadaEm}>
+                      {formatarData(devolucao.criadaEm)}
+                    </time>
+                  </div>
+                  <strong className="valor-devolucao-pix">
+                    {moeda.format(Number(devolucao.valor) || 0)}
+                  </strong>
+                </article>
+              ))}
             </div>
           )}
         </section>
