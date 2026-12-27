@@ -23,6 +23,11 @@ __pycache__/
 *.iml
 .vscode/
 
+# Eclipse / JDT
+.classpath
+.project
+.settings/
+
 # Logs e variáveis de ambiente
 *.log
 .env
