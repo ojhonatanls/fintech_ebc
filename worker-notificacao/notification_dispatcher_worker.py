@@ -34,6 +34,8 @@ class Notification:
     recipient_id: str
     channels: tuple[Channel, ...]
     payload: Mapping[str, object]
+    state_sequence: int | None = None
+    state_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,12 +111,16 @@ class CompletedDeliveryCacheStatistics:
 class _CompletedDeliveryEntry:
     delivery: ChannelDelivery
     expires_at: float
+    state_sequence: int | None = None
+    state_name: str | None = None
 
 
 @dataclass
 class _DispatchFlight:
     event: threading.Event = field(default_factory=threading.Event)
     result: ChannelDelivery | None = None
+    state_sequence: int | None = None
+    state_name: str | None = None
 
 
 class CompletedDeliveryCache:
@@ -159,8 +165,14 @@ class CompletedDeliveryCache:
         self._evictions = 0
         self._lock = threading.RLock()
 
-    def get(self, key: tuple[str, Channel]) -> ChannelDelivery | None:
+    def get(
+        self,
+        key: tuple[str, Channel],
+        state_sequence: int | None = None,
+        state_name: str | None = None,
+    ) -> ChannelDelivery | None:
         normalized_key = self._key(key)
+        self._validate_state(state_sequence, state_name)
         with self._lock:
             entry = self._entries.get(normalized_key)
             if entry is None:
@@ -173,15 +185,27 @@ class CompletedDeliveryCache:
                 self._misses += 1
                 return None
             self._entries.move_to_end(normalized_key)
-            self._hits += 1
-            return entry.delivery
+            if state_sequence is None or entry.state_sequence is None:
+                self._hits += 1
+                return entry.delivery
+            if state_sequence <= entry.state_sequence:
+                self._hits += 1
+                return entry.delivery
+            if entry.state_name in {"COMPLETED", "REJECTED"}:
+                self._hits += 1
+                return entry.delivery
+            self._misses += 1
+            return None
 
     def remember(
         self,
         key: tuple[str, Channel],
         delivery: ChannelDelivery,
+        state_sequence: int | None = None,
+        state_name: str | None = None,
     ) -> None:
         normalized_key = self._key(key)
+        self._validate_state(state_sequence, state_name)
         if not isinstance(delivery, ChannelDelivery):
             raise TypeError("delivery must be a ChannelDelivery")
         if delivery.channel is not normalized_key[1]:
@@ -193,9 +217,26 @@ class CompletedDeliveryCache:
             expires_at = now + self._retention_seconds
             if not math.isfinite(expires_at):
                 raise ValueError("cache expiration time must be finite")
+            previous = self._entries.get(normalized_key)
+            if previous is not None and state_sequence is not None:
+                if previous.state_sequence is not None:
+                    if state_sequence < previous.state_sequence:
+                        raise ValueError("cannot replace a newer PIX MED delivery state")
+                    if (
+                        state_sequence == previous.state_sequence
+                        and state_name != previous.state_name
+                    ):
+                        raise ValueError("PIX MED terminal state cannot be replaced")
+                    if (
+                        previous.state_name in {"COMPLETED", "REJECTED"}
+                        and state_name != previous.state_name
+                    ):
+                        raise ValueError("PIX MED terminal state cannot be replaced")
             self._entries[normalized_key] = _CompletedDeliveryEntry(
                 delivery,
                 expires_at,
+                state_sequence,
+                state_name,
             )
             self._entries.move_to_end(normalized_key)
             self._writes += 1
@@ -234,6 +275,29 @@ class CompletedDeliveryCache:
         if not isinstance(channel, Channel):
             raise TypeError("cache channel must be a Channel")
         return notification_id, channel
+
+    def _validate_state(
+        self,
+        state_sequence: int | None,
+        state_name: str | None,
+    ) -> None:
+        if state_sequence is None:
+            if state_name is not None:
+                raise ValueError("state_name requires a state_sequence")
+            return
+        if (
+            isinstance(state_sequence, bool)
+            or not isinstance(state_sequence, int)
+            or state_sequence < 1
+        ):
+            raise ValueError("state_sequence must be a positive integer")
+        if state_name not in {
+            "ACCEPTED",
+            "PROCESSING",
+            "COMPLETED",
+            "REJECTED",
+        }:
+            raise ValueError("state_name is invalid")
 
     def _now(self) -> float:
         value = self._clock()
@@ -329,9 +393,15 @@ class NotificationDispatcherWorker:
         deliveries = []
         for channel in notification.channels:
             key = (notification.notification_id, channel)
+            state_sequence = notification.state_sequence
+            state_name = notification.state_name
             while True:
                 with self._lock:
-                    completed = self._completed.get(key)
+                    completed = self._completed.get(
+                        key,
+                        state_sequence,
+                        state_name,
+                    )
                     if completed is not None:
                         deliveries.append(ChannelDelivery(
                             channel,
@@ -343,7 +413,10 @@ class NotificationDispatcherWorker:
                         break
                     in_flight = self._inflight.get(key)
                     if in_flight is None:
-                        in_flight = _DispatchFlight()
+                        in_flight = _DispatchFlight(
+                            state_sequence=state_sequence,
+                            state_name=state_name,
+                        )
                         self._inflight[key] = in_flight
                         owns_dispatch = True
                     else:
@@ -354,6 +427,12 @@ class NotificationDispatcherWorker:
                     if (
                         in_flight.result is not None
                         and in_flight.result.status is DeliveryStatus.DELIVERED
+                        and (
+                            state_sequence is None
+                            or in_flight.state_sequence is None
+                            or state_sequence <= in_flight.state_sequence
+                            or in_flight.state_name in {"COMPLETED", "REJECTED"}
+                        )
                     ):
                         deliveries.append(ChannelDelivery(
                             channel,
@@ -368,7 +447,15 @@ class NotificationDispatcherWorker:
                     in_flight.result = delivery
                     deliveries.append(delivery)
                     if delivery.status is DeliveryStatus.DELIVERED:
-                        self._completed.remember(key, delivery)
+                        if state_sequence is None:
+                            self._completed.remember(key, delivery)
+                        else:
+                            self._completed.remember(
+                                key,
+                                delivery,
+                                state_sequence,
+                                state_name,
+                            )
                     break
                 finally:
                     with self._lock:
@@ -445,11 +532,21 @@ class NotificationDispatcherWorker:
 
         notification_payload = dict(payload)
         notification_payload["priority"] = priority
+        raw_sequence = normalized_event.get("statusSequence")
+        expected_sequence = self._status_sequence(str(payload["status"]))
+        if raw_sequence is not None and (
+            isinstance(raw_sequence, bool)
+            or not isinstance(raw_sequence, int)
+            or raw_sequence != expected_sequence
+        ):
+            raise ValueError("PIX MED notification status sequence is invalid")
         return self.dispatch(Notification(
             notification_id,
             recipient_id,
             tuple(channels),
             notification_payload,
+            expected_sequence,
+            str(payload["status"]),
         ))
 
     def _dispatch_channel(self, notification: Notification, channel: Channel) -> ChannelDelivery:
@@ -562,6 +659,15 @@ class NotificationDispatcherWorker:
             )
         return value.strip()
 
+    def _status_sequence(self, status: str) -> int:
+        if status == "ACCEPTED":
+            return 1
+        if status == "PROCESSING":
+            return 2
+        if status in {"COMPLETED", "REJECTED"}:
+            return 3
+        raise ValueError("PIX MED notification status is unsupported")
+
     def _validate_pix_refund_payload(
         self,
         payload: Mapping[str, object],
@@ -640,13 +746,15 @@ class NotificationDispatcherWorker:
         channel_values = event.get("channels")
         if not isinstance(channel_values, list):
             raise ValueError("PIX MED notification channels must be a list")
-        values = (
+        values = [
             str(event.get("schemaVersion")),
             str(event.get("eventType")),
             str(event.get("notificationId")),
             str(event.get("recipientId")),
             ",".join(channel_values),
             str(event.get("priority")),
+        ]
+        values.extend((
             str(payload["event"]),
             str(payload["transactionId"]),
             str(payload["refundId"]),
@@ -655,7 +763,7 @@ class NotificationDispatcherWorker:
             str(payload["reason"]),
             "" if payload["protocol"] is None else str(payload["protocol"]),
             str(payload["processedAt"]),
-        )
+        ))
         canonical = "".join(
             f"{len(value.encode('utf-8'))}:{value}\n"
             for value in values
