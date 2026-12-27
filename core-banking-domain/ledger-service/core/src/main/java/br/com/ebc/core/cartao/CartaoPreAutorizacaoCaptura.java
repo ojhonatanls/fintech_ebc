@@ -26,6 +26,8 @@ public class CartaoPreAutorizacaoCaptura {
     private Long transacaoId;
     @Column(name = "capturada_em", nullable = false)
     private LocalDateTime capturadaEm;
+    @Column(name = "risk_assessment_digest", length = 64)
+    private String riskAssessmentDigest;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -39,4 +41,8 @@ public class CartaoPreAutorizacaoCaptura {
     public void setTransacaoId(Long transacaoId) { this.transacaoId = transacaoId; }
     public LocalDateTime getCapturadaEm() { return capturadaEm; }
     public void setCapturadaEm(LocalDateTime capturadaEm) { this.capturadaEm = capturadaEm; }
+    public String getRiskAssessmentDigest() { return riskAssessmentDigest; }
+    public void setRiskAssessmentDigest(String riskAssessmentDigest) {
+        this.riskAssessmentDigest = riskAssessmentDigest;
+    }
 }
