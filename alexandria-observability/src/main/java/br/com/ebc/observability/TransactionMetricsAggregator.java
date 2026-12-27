@@ -16,7 +16,8 @@ public class TransactionMetricsAggregator {
     public enum SessionEventOutcome {
         APPLIED,
         DUPLICATE,
-        STALE
+        STALE,
+        CONFLICT
     }
 
     private static final int RATE_SCALE = 3;
@@ -73,7 +74,12 @@ public class TransactionMetricsAggregator {
             case APPLIED -> bucket.sessionEventAppliedCount++;
             case DUPLICATE -> bucket.sessionEventDuplicateCount++;
             case STALE -> bucket.sessionEventStaleCount++;
+            case CONFLICT -> bucket.sessionEventConflictCount++;
         }
+    }
+
+    public synchronized void recordSessionBatchCommitFailure(Instant occurredAt) {
+        bucket(occurredAt).sessionBatchCommitFailureCount++;
     }
 
     public synchronized void recordPixMedRefundReconciliation(
@@ -120,6 +126,8 @@ public class TransactionMetricsAggregator {
         long sessionEventAppliedCount = 0;
         long sessionEventDuplicateCount = 0;
         long sessionEventStaleCount = 0;
+        long sessionEventConflictCount = 0;
+        long sessionBatchCommitFailureCount = 0;
         long pixMedRefundReconciliationCount = 0;
         long pixMedRefundDivergenceCount = 0;
         BigDecimal ledgerLatencyTotal = BigDecimal.ZERO;
@@ -135,6 +143,8 @@ public class TransactionMetricsAggregator {
             sessionEventAppliedCount += bucket.sessionEventAppliedCount;
             sessionEventDuplicateCount += bucket.sessionEventDuplicateCount;
             sessionEventStaleCount += bucket.sessionEventStaleCount;
+            sessionEventConflictCount += bucket.sessionEventConflictCount;
+            sessionBatchCommitFailureCount += bucket.sessionBatchCommitFailureCount;
             pixMedRefundReconciliationCount += bucket.pixMedRefundReconciliationCount;
             pixMedRefundDivergenceCount += bucket.pixMedRefundDivergenceCount;
             pixMedRefundAbsoluteVariance = pixMedRefundAbsoluteVariance.add(
@@ -171,6 +181,8 @@ public class TransactionMetricsAggregator {
                 sessionEventAppliedCount,
                 sessionEventDuplicateCount,
                 sessionEventStaleCount,
+                sessionEventConflictCount,
+                sessionBatchCommitFailureCount,
                 pixMedRefundReconciliationCount,
                 pixMedRefundDivergenceCount,
                 pixMedRefundAbsoluteVariance.setScale(2, RoundingMode.HALF_UP));
@@ -209,6 +221,8 @@ public class TransactionMetricsAggregator {
         private long sessionEventAppliedCount;
         private long sessionEventDuplicateCount;
         private long sessionEventStaleCount;
+        private long sessionEventConflictCount;
+        private long sessionBatchCommitFailureCount;
         private long pixMedRefundReconciliationCount;
         private long pixMedRefundDivergenceCount;
         private BigDecimal pixMedRefundAbsoluteVariance = BigDecimal.ZERO;
