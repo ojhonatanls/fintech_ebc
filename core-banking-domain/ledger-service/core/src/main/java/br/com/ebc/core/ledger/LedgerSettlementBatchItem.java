@@ -28,6 +28,8 @@ public class LedgerSettlementBatchItem {
     private BigDecimal amount;
     @Column(name = "settled_at", nullable = false)
     private LocalDateTime settledAt;
+    @Column(name = "risk_assessment_digest", length = 64)
+    private String riskAssessmentDigest;
     @Column(nullable = false)
     private String status;
 
@@ -43,6 +45,10 @@ public class LedgerSettlementBatchItem {
     public void setAmount(BigDecimal amount) { this.amount = amount; }
     public LocalDateTime getSettledAt() { return settledAt; }
     public void setSettledAt(LocalDateTime settledAt) { this.settledAt = settledAt; }
+    public String getRiskAssessmentDigest() { return riskAssessmentDigest; }
+    public void setRiskAssessmentDigest(String riskAssessmentDigest) {
+        this.riskAssessmentDigest = riskAssessmentDigest;
+    }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
 }
