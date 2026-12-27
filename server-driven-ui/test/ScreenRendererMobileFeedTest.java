@@ -94,7 +94,8 @@ class ScreenRendererMobileFeedTest {
                   "pixDevolucoes":[
                     {"refundId":"MED<&>31","transacaoOriginalId":101,
                      "transacaoDevolucaoId":102,"valor":0.01,"status":"PROCESSANDO",
-                     "criadaEm":"2026-12-26T10:20:00","campoLegado":null}
+                     "motivo":"FRAUD","criadaEm":"2026-12-26T10:20:00",
+                     "campoLegado":null}
                   ]
                 }
                 """);
@@ -104,7 +105,31 @@ class ScreenRendererMobileFeedTest {
         assertTrue(rendered.contains("<PixRefunds id=\"pix-refunds\">"));
         assertTrue(rendered.contains("id=\"MED&lt;&amp;&gt;31\""));
         assertTrue(rendered.contains("<Amount currency=\"BRL\">0.01</Amount>"));
-        assertTrue(rendered.contains("<Status>PROCESSANDO</Status>"));
+        assertTrue(rendered.contains("<Status>Em processamento</Status>"));
+    }
+
+    @Test
+    void rendersLegacyRefundWithoutReasonAndKeepsUnknownFieldsOutOfTheScreen()
+            throws Exception {
+        JsonNode feed = objectMapper.readTree("""
+                {
+                  "geradoEm":"2026-12-26T11:23:00Z",
+                  "saldoTotal":0.00,
+                  "contas":[],
+                  "ultimasTransacoes":[],
+                  "pixDevolucoes":[
+                    {"refundId":"MED-LEGADO","transacaoOriginalId":101,
+                     "valor":0.01,"status":"PROCESSANDO","motivo":"FRAUD",
+                     "criadaEm":"2026-12-26T10:20:00","campoAdicional":"privado"}
+                  ]
+                }
+                """);
+
+        String rendered = renderer.renderMobileFeedScreen(mobileHomeConfig(), feed);
+
+        assertTrue(rendered.contains("<Status>Em processamento</Status>"));
+        assertFalse(rendered.contains("campoAdicional"));
+        assertFalse(rendered.contains("FRAUD"));
     }
 
     @Test
