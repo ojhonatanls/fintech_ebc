@@ -203,6 +203,7 @@ public final class PixMedRefundNotificationOrchestrator {
                 command.reason(),
                 receipt.status(),
                 command.amount());
+        int statusSequence = statusSequence(receipt.status());
         String notificationId = "pix-med-refund:" + command.refundId();
         RefundNotificationPayload payload = new RefundNotificationPayload(
                 "PIX_MED_REFUND_STATUS",
@@ -226,8 +227,18 @@ public final class PixMedRefundNotificationOrchestrator {
                 recipientId,
                 channels,
                 priority,
+                statusSequence,
                 digest,
                 payload);
+    }
+
+    public static int statusSequence(PixMedRefundProcessor.RefundStatus status) {
+        Objects.requireNonNull(status, "O status MED deve ser informado.");
+        return switch (status) {
+            case ACCEPTED -> 1;
+            case PROCESSING -> 2;
+            case REJECTED, COMPLETED -> 3;
+        };
     }
 
     private List<String> channelsFor(
@@ -419,6 +430,7 @@ public final class PixMedRefundNotificationOrchestrator {
             String recipientId,
             List<String> channels,
             String priority,
+            int statusSequence,
             String sourceDigest,
             RefundNotificationPayload payload) {
 
@@ -429,8 +441,33 @@ public final class PixMedRefundNotificationOrchestrator {
             Objects.requireNonNull(recipientId, "recipientId");
             channels = List.copyOf(channels);
             Objects.requireNonNull(priority, "priority");
-            Objects.requireNonNull(sourceDigest, "sourceDigest");
             Objects.requireNonNull(payload, "payload");
+            if (statusSequence
+                    != PixMedRefundNotificationOrchestrator.statusSequence(payload.status())) {
+                throw new IllegalArgumentException("A sequência não corresponde ao status MED.");
+            }
+            Objects.requireNonNull(sourceDigest, "sourceDigest");
+        }
+
+        public RefundNotificationEvent(
+                String schemaVersion,
+                String eventType,
+                String notificationId,
+                String recipientId,
+                List<String> channels,
+                String priority,
+                String sourceDigest,
+                RefundNotificationPayload payload) {
+            this(
+                    schemaVersion,
+                    eventType,
+                    notificationId,
+                    recipientId,
+                    channels,
+                    priority,
+                    PixMedRefundNotificationOrchestrator.statusSequence(payload.status()),
+                    sourceDigest,
+                    payload);
         }
 
         public Map<String, Object> asMap() {
@@ -441,6 +478,7 @@ public final class PixMedRefundNotificationOrchestrator {
             value.put("recipientId", recipientId);
             value.put("channels", channels);
             value.put("priority", priority);
+            value.put("statusSequence", statusSequence);
             value.put("sourceDigest", sourceDigest);
             value.put("payload", payload.asMap());
             return Collections.unmodifiableMap(value);
