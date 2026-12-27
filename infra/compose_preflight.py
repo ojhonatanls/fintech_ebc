@@ -15,6 +15,7 @@ REQUIRED_SERVICES = {
     "kafka",
     "postgres",
     "redis",
+    "session-events-worker",
 }
 ALLOWED_DEPENDENCY_CONDITIONS = {
     "service_completed_successfully",
@@ -22,6 +23,16 @@ ALLOWED_DEPENDENCY_CONDITIONS = {
     "service_started",
 }
 REQUIRED_CORE_SECRETS = {"DB_PASSWORD", "JWT_SECRET"}
+REQUIRED_SESSION_WORKER_ENV = {
+    "AWS_ACCESS_KEY_ID",
+    "AWS_REGION",
+    "AWS_SECRET_ACCESS_KEY",
+    "DYNAMODB_ENDPOINT_URL",
+    "DYNAMODB_SESSION_TABLE",
+    "KAFKA_BOOTSTRAP_SERVERS",
+    "KAFKA_SESSION_GROUP",
+    "KAFKA_SESSION_TOPIC",
+}
 
 
 class ComposePreflightError(RuntimeError):
@@ -43,6 +54,7 @@ def validate_compose(config: dict[str, Any]) -> dict[str, Any]:
     published_ports = _validate_ports(services)
     _validate_core_secrets(services)
     _validate_local_data_profile(services)
+    _validate_session_worker(services)
 
     return {
         "serviceCount": len(services),
@@ -173,6 +185,39 @@ def _validate_local_data_profile(services: dict[str, Any]) -> None:
     requirement = dependencies.get("dynamodb-local") if isinstance(dependencies, dict) else None
     if not isinstance(requirement, dict) or requirement.get("condition") != "service_started":
         raise ComposePreflightError("DynamoDB initializer must wait for DynamoDB Local")
+
+
+def _validate_session_worker(services: dict[str, Any]) -> None:
+    worker = services["session-events-worker"]
+    if "local-data" not in worker.get("profiles", []):
+        raise ComposePreflightError("Session worker must use the local-data profile")
+    environment = worker.get("environment", {})
+    if not isinstance(environment, dict):
+        raise ComposePreflightError("Session worker environment must be a key-value map")
+    missing = {
+        name for name in REQUIRED_SESSION_WORKER_ENV
+        if not isinstance(environment.get(name), str)
+        or not environment[name].strip()
+    }
+    if missing:
+        raise ComposePreflightError(
+            "Session worker is missing configuration: " + ", ".join(sorted(missing)))
+    if environment["KAFKA_BOOTSTRAP_SERVERS"] != "kafka:29092":
+        raise ComposePreflightError("Session worker must use the internal Kafka listener")
+    if environment["DYNAMODB_ENDPOINT_URL"] != "http://dynamodb-local:8000":
+        raise ComposePreflightError("Session worker must use the local DynamoDB endpoint")
+    dependencies = worker.get("depends_on", {})
+    if not isinstance(dependencies, dict):
+        raise ComposePreflightError("Session worker dependencies must declare readiness")
+    kafka = dependencies.get("kafka")
+    initializer = dependencies.get("dynamodb-init")
+    if not isinstance(kafka, dict) or kafka.get("condition") != "service_healthy":
+        raise ComposePreflightError("Session worker must wait for Kafka health")
+    if (
+        not isinstance(initializer, dict)
+        or initializer.get("condition") != "service_completed_successfully"
+    ):
+        raise ComposePreflightError("Session worker must wait for DynamoDB initialization")
 
 
 def main() -> int:
