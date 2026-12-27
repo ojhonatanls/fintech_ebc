@@ -96,13 +96,86 @@ class ManualReviewQueueTests(unittest.TestCase):
         self.assertEqual(first.case_id, replay.case_id)
         self.assertEqual(first.transaction_id, "pix-med-refund:" + reconciliation["submissionId"])
         self.assertEqual(first.priority, ReviewPriority.CRITICAL)
-        self.assertEqual(first.alert_types, ("PIX_MED_RECONCILIATION",))
+        self.assertEqual(
+            first.alert_types,
+            ("PIX_MED_RECONCILIATION", "PIX_MED_VOLUME_MISMATCH"),
+        )
         self.assertEqual(self.queue.summary().total_cases, 1)
-
         changed = self.med_reconciliation(inputDigest="c" * 64)
         with self.assertRaises(ReviewConflictError):
             self.queue.enqueue_pix_med_reconciliation(changed)
         self.assertEqual(self.queue.summary().total_cases, 1)
+
+    def test_pix_med_count_divergence_is_reviewed_when_amounts_net_to_zero(self):
+        reconciliation = self.med_reconciliation(
+            expectedCount=2,
+            observedCount=1,
+            expectedVolume="0.01",
+            observedVolume="0.01",
+            netVariance="0.00",
+        )
+
+        first = self.queue.enqueue_pix_med_reconciliation(reconciliation)
+        replay = self.queue.enqueue_pix_med_reconciliation(reconciliation)
+
+        self.assertEqual(first.case_id, replay.case_id)
+        self.assertEqual(
+            first.alert_types,
+            ("PIX_MED_COUNT_MISMATCH", "PIX_MED_RECONCILIATION"),
+        )
+        self.assertIn("PIX_MED_EXPECTED_COUNT_2", first.factors)
+        self.assertIn("PIX_MED_OBSERVED_COUNT_1", first.factors)
+        with self.assertRaises(ReviewConflictError):
+            self.queue.enqueue_pix_med_reconciliation(
+                self.med_reconciliation(
+                    expectedCount=2,
+                    observedCount=0,
+                    expectedVolume="0.01",
+                    observedVolume="0.01",
+                    netVariance="0.00",
+                )
+            )
+        self.assertEqual(1, self.queue.summary().total_cases)
+
+    def test_pix_med_legacy_count_unknown_keeps_volume_only_alert(self):
+        reconciliation = self.med_reconciliation(expectedCount=None)
+
+        case = self.queue.enqueue_pix_med_reconciliation(reconciliation)
+
+        self.assertEqual(
+            case.alert_types,
+            ("PIX_MED_RECONCILIATION", "PIX_MED_VOLUME_MISMATCH"),
+        )
+        self.assertIn("PIX_MED_EXPECTED_COUNT_LEGACY", case.factors)
+
+    def test_pix_med_rejects_boolean_counts_and_subcent_amounts_atomically(self):
+        invalid_payloads = (
+            self.med_reconciliation(expectedCount=True),
+            self.med_reconciliation(observedCount=True),
+            self.med_reconciliation(expectedVolume="0.001"),
+            self.med_reconciliation(netVariance="0.00"),
+        )
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    self.queue.enqueue_pix_med_reconciliation(payload)
+
+        self.assertEqual(0, self.queue.summary().total_cases)
+
+    def test_pix_med_rejects_divergent_status_when_all_totals_match(self):
+        reconciliation = self.med_reconciliation(
+            expectedCount=1,
+            observedCount=1,
+            expectedVolume="0.01",
+            observedVolume="0.01",
+            netVariance="0.00",
+        )
+
+        with self.assertRaisesRegex(ValueError, "not actually divergent"):
+            self.queue.enqueue_pix_med_reconciliation(reconciliation)
+
+        self.assertEqual(0, self.queue.summary().total_cases)
 
     def test_pix_med_matched_reconciliation_is_ignored_and_invalid_variance_rejected(self):
         matched = self.med_reconciliation(
