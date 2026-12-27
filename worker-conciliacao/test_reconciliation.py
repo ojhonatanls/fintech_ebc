@@ -395,6 +395,7 @@ class ReconciliationWorkflowTest(unittest.TestCase):
             "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
             "status": "RECONCILED",
             "reconciled": True,
+            "sourceDigest": "a" * 64,
         }
 
         class LedgerClient:
@@ -429,6 +430,141 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         self.assertEqual(1, submitted["observed_count"])
         self.assertEqual(Decimal("0.01"), submitted["expected_volume"])
         self.assertEqual(Decimal("0.01"), submitted["observed_volume"])
+        self.assertEqual([response], queued)
+
+    def test_does_not_forward_pix_med_response_from_another_submission(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        submission_id = "319d0d39-339c-4f94-9f06-c8f25d489f15"
+        queued = []
+
+        class LedgerClient:
+            def submit_pix_med_refund_reconciliation(self, *args):
+                return {
+                    "submissionId": "419d0d39-339c-4f94-9f06-c8f25d489f15",
+                    "sourceDigest": "a" * 64,
+                }
+
+        class ReviewQueue:
+            def enqueue_pix_med_reconciliation(self, reconciliation):
+                queued.append(reconciliation)
+
+        with self.assertRaisesRegex(ValueError, "another PIX MED submission"):
+            BacenReportReconciler().reconcile_and_submit_pix_med(
+                report,
+                [],
+                submission_id,
+                LedgerClient(),
+                ReviewQueue(),
+            )
+
+        self.assertEqual([], queued)
+
+    def test_matches_canonical_response_for_uppercase_submission_uuid(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        response = {
+            "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
+            "sourceDigest": "a" * 64,
+            "status": "RECONCILED",
+            "reconciled": True,
+        }
+        queued = []
+
+        class LedgerClient:
+            def submit_pix_med_refund_reconciliation(self, *args):
+                return response
+
+        class ReviewQueue:
+            def enqueue_pix_med_reconciliation(self, reconciliation):
+                queued.append(reconciliation)
+
+        result = BacenReportReconciler().reconcile_and_submit_pix_med(
+            report,
+            [],
+            response["submissionId"].upper(),
+            LedgerClient(),
+            ReviewQueue(),
+        )
+
+        self.assertEqual(response, result)
+        self.assertEqual([response], queued)
+
+    def test_does_not_forward_pix_med_response_for_another_source_digest(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        queued = []
+
+        class LedgerClient:
+            def submit_pix_med_refund_reconciliation(self, *args):
+                return {
+                    "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
+                    "sourceDigest": "b" * 64,
+                }
+
+        class ReviewQueue:
+            def enqueue_pix_med_reconciliation(self, reconciliation):
+                queued.append(reconciliation)
+
+        with self.assertRaisesRegex(ValueError, "different PIX MED source digest"):
+            BacenReportReconciler().reconcile_and_submit_pix_med(
+                report,
+                [],
+                "319d0d39-339c-4f94-9f06-c8f25d489f15",
+                LedgerClient(),
+                ReviewQueue(),
+            )
+
+        self.assertEqual([], queued)
+
+    def test_submits_count_only_med_divergence_at_equal_one_cent_volume(self):
+        report = self._regulatory_report(0, 0, "0.00")
+        report["reversedCount"] = 2
+        report["reversedVolume"] = "0.01"
+        report["rails"][0]["reversedCount"] = 2
+        report["rails"][0]["reversedVolume"] = "0.01"
+        event = self._med_event(
+            "MED-COUNT-ONLY-5",
+            "COMPLETED",
+            "2026-12-04T10:00:00-03:00",
+            amount="0.01",
+        )
+        response = {
+            "reconciliationId": "88396266-ec83-41e2-9952-27410e0f3006",
+            "submissionId": "319d0d39-339c-4f94-9f06-c8f25d489f15",
+            "expectedCount": 2,
+            "observedCount": 1,
+            "expectedVolume": Decimal("0.01"),
+            "observedVolume": Decimal("0.01"),
+            "netVariance": Decimal("0.00"),
+            "sourceDigest": "a" * 64,
+            "inputDigest": "b" * 64,
+            "status": "DIVERGENT",
+            "reconciled": False,
+            "legacyField": None,
+        }
+        submitted = []
+        queued = []
+
+        class LedgerClient:
+            def submit_pix_med_refund_reconciliation(self, *args):
+                submitted.append(args)
+                return response
+
+        class ReviewQueue:
+            def enqueue_pix_med_reconciliation(self, reconciliation):
+                queued.append(reconciliation)
+
+        result = BacenReportReconciler().reconcile_and_submit_pix_med(
+            report,
+            [event],
+            response["submissionId"],
+            LedgerClient(),
+            ReviewQueue(),
+        )
+
+        self.assertEqual(response, result)
+        self.assertEqual(2, submitted[0][2])
+        self.assertEqual(1, submitted[0][3])
+        self.assertEqual(Decimal("0.01"), submitted[0][4])
+        self.assertEqual(Decimal("0.01"), submitted[0][5])
         self.assertEqual([response], queued)
 
     def test_reports_count_and_volume_divergences_per_rail(self):
