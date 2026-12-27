@@ -98,6 +98,9 @@ public final class CardAuthorizationAnalyticsPublisher {
         event.put("stagePath", stagePath);
         event.put("riskFactors", riskFactors);
         event.put("alertTypes", alertTypes);
+        if (result.riskAssessmentDigest() != null) {
+            event.put("riskAssessmentDigest", result.riskAssessmentDigest());
+        }
         event.put("sourceDigest", digest(event));
         Map<String, Object> immutableEvent = Map.copyOf(event);
         transport.publish(immutableEvent);
@@ -212,6 +215,15 @@ public final class CardAuthorizationAnalyticsPublisher {
             }
             for (String field : listFields()) {
                 updateList(digest, listValue(event, field));
+            }
+            Object assessmentDigest = event.get("riskAssessmentDigest");
+            if (assessmentDigest != null) {
+                if (!(assessmentDigest instanceof String value)) {
+                    throw new IllegalArgumentException(
+                            "riskAssessmentDigest deve ser um texto.");
+                }
+                updateText(digest, "riskAssessmentDigest");
+                updateText(digest, value);
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException exception) {
