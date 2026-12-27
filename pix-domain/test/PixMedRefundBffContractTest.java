@@ -46,6 +46,31 @@ class PixMedRefundBffContractTest {
         assertEquals(
                 "customer-77",
                 result.event().recipientId());
+        assertEquals(1, result.event().statusSequence());
+        assertEquals(1, result.event().asMap().get("statusSequence"));
+    }
+
+    @Test
+    void sequenciaEstadosFinaisECompartilhadaSemReabrirDevolucao() {
+        PixMedRefundNotificationOrchestrator orchestrator =
+                new PixMedRefundNotificationOrchestrator(
+                        new PixMedRefundProcessor(),
+                        EVENT_CLOCK);
+        String acceptedDigest = eventFor(orchestrator,
+                PixMedRefundProcessor.RefundStatus.ACCEPTED).sourceDigest();
+        String processingDigest = eventFor(orchestrator,
+                PixMedRefundProcessor.RefundStatus.PROCESSING).sourceDigest();
+        PixMedRefundNotificationOrchestrator.RefundNotificationEvent completed =
+                eventFor(orchestrator, PixMedRefundProcessor.RefundStatus.COMPLETED);
+        PixMedRefundNotificationOrchestrator.RefundNotificationEvent rejected =
+                eventFor(orchestrator, PixMedRefundProcessor.RefundStatus.REJECTED);
+
+        assertEquals(2, eventFor(orchestrator,
+                PixMedRefundProcessor.RefundStatus.PROCESSING).statusSequence());
+        assertEquals(3, completed.statusSequence());
+        assertEquals(3, rejected.statusSequence());
+        assertTrue(!acceptedDigest.equals(processingDigest));
+        assertTrue(!completed.sourceDigest().equals(rejected.sourceDigest()));
     }
 
     @Test
@@ -94,5 +119,22 @@ class PixMedRefundBffContractTest {
                 amount,
                 PixMedRefundProcessor.RefundReason.OPERATIONAL_FAILURE,
                 Instant.parse("2026-12-07T10:00:00Z"));
+    }
+
+    private PixMedRefundNotificationOrchestrator.RefundNotificationEvent eventFor(
+            PixMedRefundNotificationOrchestrator orchestrator,
+            PixMedRefundProcessor.RefundStatus status) {
+        return orchestrator.process(
+                        request(
+                                "E2E-2026-STATUS",
+                                "refund-2026-status",
+                                new BigDecimal("0.01")),
+                        command -> new PixMedRefundProcessor.RefundReceipt(
+                                command.refundId(),
+                                command.amount(),
+                                status,
+                                "MED-STATUS"),
+                        "customer-77")
+                .event();
     }
 }
