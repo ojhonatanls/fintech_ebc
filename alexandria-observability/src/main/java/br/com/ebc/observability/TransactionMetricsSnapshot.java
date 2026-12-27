@@ -13,6 +13,9 @@ public record TransactionMetricsSnapshot(
         BigDecimal spiErrorRatePercentage,
         Instant windowStart,
         Instant windowEnd,
+        long sessionEventAppliedCount,
+        long sessionEventDuplicateCount,
+        long sessionEventStaleCount,
         long pixMedRefundReconciliationCount,
         long pixMedRefundDivergenceCount,
         BigDecimal pixMedRefundAbsoluteVariance) {
