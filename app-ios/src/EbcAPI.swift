@@ -207,6 +207,7 @@ struct HomeFeed: Decodable {
                       && accountIdSet.contains($0.contaId)
                       && !$0.tipo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                       && !$0.criadaEm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && $0.status?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true
                       && Self.hasAtMostTwoFractionalDigits($0.valor)
               }) else {
             throw EbcAPIError.invalidResponse
@@ -247,6 +248,7 @@ struct TransactionSummary: Decodable, Identifiable {
     let valor: Decimal
     let tipo: String
     let descricao: String?
+    let status: String?
     let criadaEm: String
 
     var id: Int64 { transacaoId }
