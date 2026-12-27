@@ -5,7 +5,10 @@ from unittest.mock import patch
 
 from consistent_hash_ring import ConsistentHashRing
 from tenant_shard_router import Tenant, TenantRouteDecision, TenantShardRouter
-from tenant_shard_routing_api import TenantShardRoutingApi
+from tenant_shard_routing_api import (
+    TenantShardRoutingApi,
+    TopologyGenerationMismatch,
+)
 
 
 class RoutingPool:
@@ -346,6 +349,82 @@ class TenantShardRoutingApiTest(unittest.TestCase):
 
         self.assertEqual("404 Not Found", status)
         self.assertEqual("tenant_not_found", payload["error"])
+
+    def test_v2_route_accepts_current_generation_and_preserves_v1_contract(self):
+        api = self.batch_api()
+
+        legacy = api.resolve({"tenantId": "tenant-1"})
+        guarded = api.resolve_at_generation({
+            "tenantId": "tenant-1",
+            "expectedTopologyGeneration": 4,
+        })
+
+        self.assertEqual("1.0", legacy["schemaVersion"])
+        self.assertEqual("2.0", guarded["schemaVersion"])
+        self.assertEqual(legacy["shardId"], guarded["shardId"])
+        self.assertEqual(64, len(guarded["decisionDigest"]))
+
+    def test_v2_route_rejects_stale_generation_without_disclosing_route(self):
+        api = self.batch_api()
+        body = json.dumps({
+            "tenantId": "tenant-1",
+            "expectedTopologyGeneration": 3,
+        }).encode("utf-8")
+
+        status, payload = self.request(
+            api,
+            "POST",
+            "/v2/tenant-routes",
+            body,
+        )
+
+        self.assertEqual("409 Conflict", status)
+        self.assertEqual("topology_generation_changed", payload["error"])
+        self.assertEqual(3, payload["expectedTopologyGeneration"])
+        self.assertEqual(4, payload["actualTopologyGeneration"])
+        self.assertNotIn("shardId", payload)
+        self.assertNotIn("address", payload)
+
+    def test_v2_batch_is_generation_guarded_and_keeps_decision_order(self):
+        api = self.batch_api()
+
+        response = api.resolve_many_at_generation({
+            "tenantIds": ["tenant-3", "tenant-1"],
+            "expectedTopologyGeneration": 4,
+        })
+
+        self.assertEqual("2.0", response["schemaVersion"])
+        self.assertEqual(
+            ["tenant-3", "tenant-1"],
+            [decision["tenantId"] for decision in response["decisions"]],
+        )
+        self.assertTrue(all(
+            decision["schemaVersion"] == "2.0"
+            for decision in response["decisions"]
+        ))
+        with self.assertRaises(TopologyGenerationMismatch):
+            api.resolve_many_at_generation({
+                "tenantIds": ["tenant-3", "tenant-1"],
+                "expectedTopologyGeneration": 3,
+            })
+
+    def test_v2_rejects_invalid_generation_values_and_extra_contract_fields(self):
+        api = self.batch_api()
+        for generation in (True, -1, 1.5, None):
+            with self.subTest(generation=generation):
+                with self.assertRaisesRegex(ValueError, "nonnegative integer"):
+                    api.resolve_at_generation({
+                        "tenantId": "tenant-1",
+                        "expectedTopologyGeneration": generation,
+                    })
+        with self.assertRaisesRegex(ValueError, "only tenantId"):
+            api.resolve({"tenantId": "tenant-1", "expectedTopologyGeneration": 4})
+        with self.assertRaisesRegex(ValueError, "tenantIds and expectedTopologyGeneration"):
+            api.resolve_many_at_generation({
+                "tenantIds": ["tenant-1"],
+                "expectedTopologyGeneration": 4,
+                "shardId": "forged",
+            })
 
     def test_wsgi_route_accepts_canonical_decimal_length_with_leading_zeroes(self):
         api = self.api()
