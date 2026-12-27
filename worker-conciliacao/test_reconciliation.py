@@ -156,6 +156,95 @@ class ReconciliationWorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest validation"):
             BacenReportReconciler().reconcile_events(report, [event])
 
+    def test_reconciles_card_settlement_with_risk_provenance(self):
+        report = self._regulatory_report(1, 1, "0.01")
+        report["rails"] = [
+            {
+                "rail": "CARD",
+                "transactionCount": 1,
+                "settledCount": 1,
+                "settledVolume": "0.01",
+                "reversedVolume": "0.00",
+            }
+        ]
+        risk_digest = "a" * 64
+        canonical = f"1|CARD|0.01|2026-12-04T10:00|{risk_digest}"
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_V1",
+            "transaction_id": "1",
+            "rail": "CARD",
+            "amount": "0.01",
+            "settled_at": "2026-12-04T10:00",
+            "reference_date": "2026-12-04",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "riskAssessmentDigest": risk_digest,
+        }
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(Decimal("0.01"), result.observed_volume)
+        event["riskAssessmentDigest"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "source digest validation"):
+            BacenReportReconciler().reconcile_events(report, [event])
+
+    def test_replays_legacy_one_cent_card_settlement_without_provenance(self):
+        report = self._regulatory_report(1, 1, "0.01")
+        report["rails"] = [
+            {
+                "rail": "CARD",
+                "transactionCount": 1,
+                "settledCount": 1,
+                "settledVolume": "0.01",
+                "reversedVolume": "0.00",
+            }
+        ]
+        canonical = "7|CARD|0.01|2026-12-04T10:00"
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_V1",
+            "transaction_id": "7",
+            "rail": "CARD",
+            "amount": "0.01",
+            "settled_at": "2026-12-04T10:00",
+            "reference_date": "2026-12-04",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "legacyField": None,
+        }
+
+        result = BacenReportReconciler().reconcile_events(report, [event])
+
+        self.assertTrue(result.is_reconciled)
+        self.assertEqual(1, result.observed_count)
+        self.assertEqual(Decimal("0.01"), result.observed_volume)
+
+    def test_rejects_duplicate_card_settlement_replay_in_one_batch(self):
+        report = self._regulatory_report(1, 1, "0.01")
+        report["rails"] = [
+            {
+                "rail": "CARD",
+                "transactionCount": 1,
+                "settledCount": 1,
+                "settledVolume": "0.01",
+                "reversedVolume": "0.00",
+            }
+        ]
+        canonical = "8|CARD|0.01|2026-12-04T10:00"
+        event = {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_V1",
+            "transaction_id": "8",
+            "rail": "CARD",
+            "amount": "0.01",
+            "settled_at": "2026-12-04T10:00",
+            "reference_date": "2026-12-04",
+            "sourceDigest": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
+
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            BacenReportReconciler().reconcile_events(report, [event, event.copy()])
+
     def test_consumes_java_settlement_batch_and_checks_rail_totals(self):
         report = self._regulatory_report(2, 2, "100.00")
         report["rails"] = [
