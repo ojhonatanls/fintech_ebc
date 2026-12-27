@@ -12,7 +12,31 @@ public record PixMedRefundReconciliationRequest(
         BigDecimal expectedVolume,
         BigDecimal observedVolume,
         String sourceDigest,
-        String inputDigest) {
+        String inputDigest,
+        String evidenceObjectKey,
+        String evidenceObjectSha256) {
+
+    public PixMedRefundReconciliationRequest(
+            UUID submissionId,
+            LocalDate referenceDate,
+            Integer expectedCount,
+            int observedCount,
+            BigDecimal expectedVolume,
+            BigDecimal observedVolume,
+            String sourceDigest,
+            String inputDigest) {
+        this(
+                submissionId,
+                referenceDate,
+                expectedCount,
+                observedCount,
+                expectedVolume,
+                observedVolume,
+                sourceDigest,
+                inputDigest,
+                null,
+                null);
+    }
 
     public record Response(
             UUID reconciliationId,
@@ -26,6 +50,38 @@ public record PixMedRefundReconciliationRequest(
             String sourceDigest,
             String inputDigest,
             String status,
-            boolean reconciled) {
+            boolean reconciled,
+            String evidenceObjectKey,
+            String evidenceObjectSha256) {
+
+        public Response(
+                UUID reconciliationId,
+                UUID submissionId,
+                LocalDate referenceDate,
+                Integer expectedCount,
+                int observedCount,
+                BigDecimal expectedVolume,
+                BigDecimal observedVolume,
+                BigDecimal netVariance,
+                String sourceDigest,
+                String inputDigest,
+                String status,
+                boolean reconciled) {
+            this(
+                    reconciliationId,
+                    submissionId,
+                    referenceDate,
+                    expectedCount,
+                    observedCount,
+                    expectedVolume,
+                    observedVolume,
+                    netVariance,
+                    sourceDigest,
+                    inputDigest,
+                    status,
+                    reconciled,
+                    null,
+                    null);
+        }
     }
 }
