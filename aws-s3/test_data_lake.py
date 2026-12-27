@@ -11,6 +11,7 @@ from data_lake_batch import (
     MAXIMUM_BATCH_SIZE,
     SettlementBatchError,
     main as build_batch_main,
+    prepare_pix_med_evidence_batch,
     prepare_settlement_batch,
 )
 from validate_data_lake_policy import (
@@ -57,6 +58,70 @@ def settlement_event(
 
 def event_line(event: dict[str, str]) -> str:
     return json.dumps(event, separators=(",", ":"))
+
+
+def med_event(
+    refund_id: str,
+    status: str,
+    processed_at: str,
+    *,
+    amount: str = "0.01",
+    include_sequence: bool = True,
+) -> dict:
+    channels = ["push"]
+    if status != "PROCESSING":
+        channels.append("email")
+    if status == "REJECTED":
+        channels.extend(["sms", "webhook"])
+    priority = "CRITICAL" if status == "REJECTED" else "NORMAL"
+    payload = {
+        "event": "PIX_MED_REFUND_STATUS",
+        "transactionId": "E2E-MED-1",
+        "refundId": refund_id,
+        "amount": amount,
+        "status": status,
+        "reason": "OPERATIONAL_FAILURE",
+        "protocol": "MED-001",
+        "processedAt": processed_at,
+    }
+    event = {
+        "schemaVersion": "1.0",
+        "eventType": "PIX_MED_REFUND_STATUS_V1",
+        "notificationId": f"pix-med-refund:{refund_id}",
+        "recipientId": "customer-7",
+        "channels": channels,
+        "priority": priority,
+        "payload": payload,
+    }
+    values = (
+        event["schemaVersion"],
+        event["eventType"],
+        event["notificationId"],
+        event["recipientId"],
+        ",".join(channels),
+        priority,
+        payload["event"],
+        payload["transactionId"],
+        payload["refundId"],
+        payload["amount"],
+        payload["status"],
+        payload["reason"],
+        payload["protocol"],
+        payload["processedAt"],
+    )
+    canonical = "".join(
+        f"{len(value.encode('utf-8'))}:{value}\n"
+        for value in values
+    )
+    event["sourceDigest"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if include_sequence:
+        event["statusSequence"] = {
+            "ACCEPTED": 1,
+            "PROCESSING": 2,
+            "REJECTED": 3,
+            "COMPLETED": 3,
+        }[status]
+    return event
 
 
 class DataLakePolicyTests(unittest.TestCase):
@@ -360,6 +425,91 @@ class SettlementBatchTests(unittest.TestCase):
                 1,
             )
             self.assertEqual(command_result["manifest"]["batch_id"], "cli-batch")
+
+            med_source = root / "pix-med.jsonl"
+            med_source.write_text(
+                event_line(med_event(
+                    "MED-106",
+                    "COMPLETED",
+                    "2026-12-07T15:00:00Z",
+                )) + "\n",
+                encoding="utf-8",
+            )
+            standard_output = io.StringIO()
+            with redirect_stdout(standard_output):
+                med_result = build_batch_main([
+                    "--event-family",
+                    "pix-med",
+                    "--batch-id",
+                    "med-cli",
+                    "--reference-date",
+                    REFERENCE_DATE,
+                    "--output-dir",
+                    str(output),
+                    str(med_source),
+                ])
+            med_manifest = json.loads(standard_output.getvalue())["manifest"]
+            self.assertEqual(0, med_result)
+            self.assertEqual(
+                "PIX_MED_REFUND_EVIDENCE_BATCH_V1",
+                med_manifest["eventType"],
+            )
+
+
+class PixMedEvidenceBatchTests(unittest.TestCase):
+    def test_archives_replayed_status_history_once_without_losing_cent_value(self):
+        completed = med_event("MED-100", "COMPLETED", "2026-12-07T15:19:00Z")
+        completed["legacyField"] = None
+        completed["payload"]["compatField"] = None
+        accepted = med_event(
+            "MED-100",
+            "ACCEPTED",
+            "2026-12-07T15:15:00Z",
+            include_sequence=False,
+        )
+        processing = med_event("MED-100", "PROCESSING", "2026-12-07T15:17:00Z")
+
+        batch = prepare_pix_med_evidence_batch(
+            [
+                event_line(completed),
+                event_line(accepted),
+                event_line(processing),
+                event_line(completed),
+            ],
+            "med-20261207",
+            REFERENCE_DATE,
+        )
+        manifest = batch.manifest()
+        stored = [json.loads(line) for line in batch.content.decode().splitlines()]
+
+        self.assertEqual(3, manifest["statusEventCount"])
+        self.assertEqual(1, manifest["refundCount"])
+        self.assertEqual(
+            ["ACCEPTED", "PROCESSING", "COMPLETED"],
+            [event["payload"]["status"] for event in stored],
+        )
+        self.assertEqual(3, stored[-1]["statusSequence"])
+        self.assertIsNone(stored[-1]["payload"]["compatField"])
+        self.assertEqual("PIX_MED_CASE_EVIDENCE", manifest["retentionScope"])
+        self.assertTrue(batch.object_key.startswith("settlements/pix-med/"))
+        self.assertEqual(hashlib.sha256(batch.content).hexdigest(), manifest["objectSha256"])
+
+    def test_rejects_evidence_digest_and_business_date_mismatches(self):
+        bad_digest = med_event("MED-104", "COMPLETED", "2026-12-07T15:00:00Z")
+        bad_digest["sourceDigest"] = "f" * 64
+        next_day = med_event("MED-105", "COMPLETED", "2026-12-08T03:00:00Z")
+
+        for event, message in (
+            (bad_digest, "sourceDigest mismatch"),
+            (next_day, "outside reference_date"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(SettlementBatchError, message):
+                    prepare_pix_med_evidence_batch(
+                        [event_line(event)],
+                        "med-invalid",
+                        REFERENCE_DATE,
+                    )
 
 
 if __name__ == "__main__":
