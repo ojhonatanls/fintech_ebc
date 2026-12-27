@@ -108,6 +108,22 @@ class ConsistentHashRingTest(unittest.TestCase):
 
 
 class TenantShardRouterTest(unittest.TestCase):
+    def test_preview_routes_do_not_require_a_connection_pool(self):
+        ring = ConsistentHashRing(replicas=16)
+        ring.add_node("shard-a", "db-a.internal:5432")
+        router = TenantShardRouter(
+            ring,
+            None,
+            lambda tenant_id: Tenant(tenant_id, tenant_id),
+        )
+
+        decision = router.preview_route("tenant-842")
+
+        self.assertEqual("tenant-842", decision.tenant_id)
+        self.assertEqual("shard-a", decision.shard_id)
+        with self.assertRaisesRegex(RuntimeError, "pool is unavailable"):
+            router.route("tenant-842")
+
     def test_resolves_tenant_acquires_connection_and_rebalances(self):
         ring = ConsistentHashRing(replicas=32)
         ring.add_node("shard-a", "db-a.internal:5432")
