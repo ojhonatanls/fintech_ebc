@@ -7,6 +7,7 @@ import br.com.ebc.observability.TransactionMetricsAggregator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException;
 
 import java.time.Instant;
 
@@ -118,6 +119,63 @@ class SessionEventProcessorTest {
                 () -> assertEquals(1, snapshot.sessionEventAppliedCount()),
                 () -> assertEquals(1, snapshot.sessionEventDuplicateCount()),
                 () -> assertEquals(1, snapshot.sessionEventStaleCount()));
+    }
+
+    @Test
+    void recordsVersionConflictsWithoutAcknowledgingTheEvent() {
+        TransactionMetricsAggregator metrics =
+                new TransactionMetricsAggregator(java.time.Duration.ofMinutes(1));
+        SessionEventProcessor measured = new SessionEventProcessor(
+                objectMapper, store, metrics);
+        when(store.apply(org.mockito.ArgumentMatchers.any(SessionLifecycleEvent.class)))
+                .thenThrow(new IllegalStateException("EBC_SES_VERSION_CONFLICT"));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> measured.process("""
+                        {
+                          "eventId": "evt-conflict",
+                          "sessionId": "session-22",
+                          "principalId": "principal-33",
+                          "action": "STARTED",
+                          "version": 1,
+                          "occurredAt": "2026-12-07T10:00:00Z",
+                          "expiresAt": "2026-12-08T10:00:00Z"
+                        }
+                        """));
+
+        var snapshot = measured.metricsSnapshot(Instant.now().plusSeconds(1));
+        assertAll(
+                () -> assertEquals(1, snapshot.sessionEventConflictCount()),
+                () -> assertEquals(0, snapshot.sessionEventAppliedCount()),
+                () -> assertEquals(0, snapshot.sessionEventDuplicateCount()));
+    }
+
+    @Test
+    void doesNotClassifyTransientDynamoFailuresAsVersionConflicts() {
+        TransactionMetricsAggregator metrics =
+                new TransactionMetricsAggregator(java.time.Duration.ofMinutes(1));
+        SessionEventProcessor measured = new SessionEventProcessor(
+                objectMapper, store, metrics);
+        when(store.apply(org.mockito.ArgumentMatchers.any(SessionLifecycleEvent.class)))
+                .thenThrow(DynamoDbException.builder().message("table unavailable").build());
+
+        assertThrows(DynamoDbException.class, () -> measured.process("""
+                {
+                  "eventId": "evt-retry",
+                  "sessionId": "session-22",
+                  "principalId": "principal-33",
+                  "action": "STARTED",
+                  "version": 1,
+                  "occurredAt": "2026-12-07T10:00:00Z",
+                  "expiresAt": "2026-12-08T10:00:00Z"
+                }
+                """));
+
+        var snapshot = measured.metricsSnapshot(Instant.now().plusSeconds(1));
+        assertAll(
+                () -> assertEquals(0, snapshot.sessionEventConflictCount()),
+                () -> assertEquals(0, snapshot.sessionEventAppliedCount()));
     }
 
     @Test
