@@ -131,6 +131,7 @@ class CartaoPreAutorizacaoServiceTest {
     void capturaParcialCriaLancamentoEIdempotencia() {
         UUID retencaoId = UUID.fromString("33333333-3333-3333-3333-333333333333");
         UUID capturaId = UUID.fromString("44444444-4444-4444-4444-444444444444");
+        String riskDigest = "f".repeat(64);
         CartaoPreAutorizacao retencao = retencao(retencaoId, new BigDecimal("250.00"));
         Cartao cartao = cartao(new BigDecimal("1000.00"), new BigDecimal("250.00"));
         when(capturaRepository.findByCapturaId(capturaId)).thenReturn(Optional.empty());
@@ -151,15 +152,35 @@ class CartaoPreAutorizacaoServiceTest {
 
         CartaoPreAutorizacaoCaptura captura = service.capturar(
                 retencaoId,
-                new CartaoCapturaRequest(new BigDecimal("100.00"), capturaId));
+                new CartaoCapturaRequest(
+                        new BigDecimal("100.00"), capturaId, riskDigest));
 
         assertEquals(new BigDecimal("100.00"), captura.getValor());
+        assertEquals(riskDigest, captura.getRiskAssessmentDigest());
         assertEquals(new BigDecimal("100.00"), retencao.getValorCapturado());
         assertEquals(CartaoPreAutorizacao.PARCIALMENTE_CAPTURADA, retencao.getStatus());
         assertEquals(new BigDecimal("150.00"), retencao.restante());
+        org.mockito.ArgumentCaptor<Transacao> transacaoCaptor =
+                org.mockito.ArgumentCaptor.forClass(Transacao.class);
+        verify(transacaoRepository).save(transacaoCaptor.capture());
+        assertEquals(riskDigest, transacaoCaptor.getValue().getRiskAssessmentDigest());
         verify(lancamentoContabilService).registrarOperacaoContabil(
                 any(Transacao.class), any(BigDecimal.class), anyString(), anyString());
         verify(outboxEventService).enfileirarTransacao(anyString(), any(Transacao.class));
+    }
+
+    @Test
+    void rejeitaDigestDeRiscoMalformadoAntesDeAlterarCaptura() {
+        UUID retencaoId = UUID.fromString("45454545-4545-4545-4545-454545454545");
+        UUID capturaId = UUID.fromString("46464646-4646-4646-4646-464646464646");
+
+        assertThrows(BusinessException.class, () -> service.capturar(
+                retencaoId,
+                new CartaoCapturaRequest(
+                        new BigDecimal("0.01"), capturaId, "sha256-invalid")));
+
+        verify(capturaRepository, never()).findByCapturaId(any(UUID.class));
+        verify(transacaoRepository, never()).save(any(Transacao.class));
     }
 
     @Test
@@ -173,16 +194,23 @@ class CartaoPreAutorizacaoServiceTest {
         anterior.setCapturaId(capturaId);
         anterior.setValor(new BigDecimal("100.00"));
         anterior.setCapturadaEm(LocalDateTime.now());
+        anterior.setRiskAssessmentDigest("e".repeat(64));
         when(capturaRepository.findByCapturaId(capturaId)).thenReturn(Optional.of(anterior));
         when(retencaoRepository.findByRetencaoId(retencaoId))
                 .thenReturn(Optional.of(retencao));
 
         CartaoPreAutorizacaoCaptura resposta = service.capturar(
                 retencaoId,
-                new CartaoCapturaRequest(new BigDecimal("100.00"), capturaId));
+                new CartaoCapturaRequest(
+                        new BigDecimal("100.00"), capturaId, "e".repeat(64)));
 
         assertEquals(capturaId, resposta.getCapturaId());
         assertEquals(new BigDecimal("100.00"), resposta.getValor());
+        assertEquals("e".repeat(64), resposta.getRiskAssessmentDigest());
+        assertThrows(BusinessException.class, () -> service.capturar(
+                retencaoId,
+                new CartaoCapturaRequest(
+                        new BigDecimal("100.00"), capturaId, "f".repeat(64))));
         verify(transacaoRepository, never()).save(any(Transacao.class));
     }
 
