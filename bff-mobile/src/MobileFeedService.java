@@ -18,6 +18,7 @@ public class MobileFeedService {
 
     private static final String BEARER_PREFIX = "Bearer ";
     private static final int TRANSACOES_NO_FEED = 10;
+    private static final int DEVOLUCOES_NO_FEED = 20;
 
     private final RestClient coreClient;
 
@@ -40,7 +41,7 @@ public class MobileFeedService {
         }
 
         List<MobileFeedResponse.ContaResumo> contas = new ArrayList<>();
-        List<MobileFeedResponse.TransacaoResumo> transacoes = new ArrayList<>();
+        List<TransacaoFeedCandidate> transacoes = new ArrayList<>();
         BigDecimal saldoTotal = BigDecimal.ZERO.setScale(2);
 
         for (ContaApiResponse conta : contasApi) {
@@ -59,27 +60,88 @@ public class MobileFeedService {
             if (transacoesConta == null) {
                 throw new IllegalStateException("Core retornou extrato sem conteudo");
             }
-            transacoesConta.stream()
-                    .filter(Objects::nonNull)
-                    .filter(transacao -> transacao.id() != null
-                            && transacao.valor() != null
-                            && transacao.criadoEm() != null)
-                    .map(transacao -> new MobileFeedResponse.TransacaoResumo(
-                            transacao.id(),
-                            conta.id(),
-                            transacao.valor(),
-                            transacao.tipo(),
-                            transacao.descricao(),
-                            transacao.criadoEm()))
-                    .forEach(transacoes::add);
+            for (TransacaoApiResponse transacao : transacoesConta) {
+                if (transacao == null
+                        || transacao.id() == null
+                        || transacao.valor() == null
+                        || transacao.criadoEm() == null) {
+                    continue;
+                }
+                transacoes.add(new TransacaoFeedCandidate(conta.id(), transacao));
+            }
         }
 
-        List<MobileFeedResponse.TransacaoResumo> maisRecentes = transacoes.stream()
+        List<TransacaoFeedCandidate> maisRecentes = transacoes.stream()
                 .sorted(Comparator.comparing(
-                        MobileFeedResponse.TransacaoResumo::criadaEm).reversed())
+                        (TransacaoFeedCandidate item) -> item.transacao().criadoEm())
+                        .reversed())
                 .limit(TRANSACOES_NO_FEED)
                 .toList();
-        return new MobileFeedResponse(Instant.now(), saldoTotal, contas, maisRecentes);
+        List<MobileFeedResponse.TransacaoResumo> resumoTransacoes =
+                maisRecentes.stream()
+                        .map(item -> new MobileFeedResponse.TransacaoResumo(
+                                item.transacao().id(),
+                                item.contaId(),
+                                item.transacao().valor(),
+                                item.transacao().tipo(),
+                                item.transacao().descricao(),
+                                item.transacao().criadoEm()))
+                        .toList();
+        List<MobileFeedResponse.PixDevolucaoResumo> devolucoes = new ArrayList<>();
+        for (TransacaoFeedCandidate item : maisRecentes) {
+            TransacaoApiResponse transacao = item.transacao();
+            if (!"PIX".equals(transacao.tipo())
+                    || !"CONCLUIDA".equals(transacao.status())
+                    || !Objects.equals(transacao.contaDestinoId(), item.contaId())
+                    || transacao.nossoNumero() == null
+                    || transacao.nossoNumero().isBlank()) {
+                continue;
+            }
+            PixDevolucaoHistorico historico = coreClient.get()
+                    .uri("/pix/devolucoes/{originalEndToEndId}?pagina=0&tamanhoPagina=10",
+                            transacao.nossoNumero())
+                    .header("Authorization", bearerToken)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {
+                    });
+            if (historico == null) {
+                throw new IllegalStateException(
+                        "Core retornou histórico de devolução sem conteúdo");
+            }
+            if (historico.transacaoOriginalId() == null
+                    || historico.transacaoOriginalId() <= 0) {
+                throw new IllegalStateException(
+                        "Core retornou a transação original da devolução inválida");
+            }
+            if (historico.devolucoes() == null) {
+                continue;
+            }
+            for (CorePixDevolucao devolucao : historico.devolucoes()) {
+                if (devolucao == null) {
+                    continue;
+                }
+                validarDevolucao(devolucao);
+                devolucoes.add(new MobileFeedResponse.PixDevolucaoResumo(
+                        devolucao.refundId(),
+                        historico.transacaoOriginalId(),
+                        devolucao.transacaoDevolucaoId(),
+                        devolucao.valor().setScale(2, RoundingMode.UNNECESSARY),
+                        devolucao.status(),
+                        devolucao.criadaEm()));
+            }
+        }
+        List<MobileFeedResponse.PixDevolucaoResumo> devolucoesRecentes =
+                devolucoes.stream()
+                        .sorted(Comparator.comparing(
+                                MobileFeedResponse.PixDevolucaoResumo::criadaEm).reversed())
+                        .limit(DEVOLUCOES_NO_FEED)
+                        .toList();
+        return new MobileFeedResponse(
+                Instant.now(),
+                saldoTotal,
+                contas,
+                resumoTransacoes,
+                devolucoesRecentes);
     }
 
     private String validarAuthorization(String authorization) {
@@ -102,6 +164,20 @@ public class MobileFeedService {
         }
     }
 
+    private void validarDevolucao(CorePixDevolucao devolucao) {
+        if (devolucao.refundId() == null
+                || devolucao.refundId().isBlank()
+                || devolucao.valor() == null
+                || devolucao.valor().signum() <= 0
+                || devolucao.valor().stripTrailingZeros().scale() > 2
+                || devolucao.status() == null
+                || devolucao.status().isBlank()
+                || devolucao.criadaEm() == null) {
+            throw new IllegalStateException(
+                    "Core retornou um histórico de devolução inconsistente");
+        }
+    }
+
     private record ContaApiResponse(
             Long id,
             String agencia,
@@ -112,9 +188,41 @@ public class MobileFeedService {
 
     private record TransacaoApiResponse(
             Long id,
+            Long contaOrigemId,
+            Long contaDestinoId,
             BigDecimal valor,
             String tipo,
             String descricao,
+            String status,
+            String nossoNumero,
             java.time.LocalDateTime criadoEm) {
+    }
+
+    private record TransacaoFeedCandidate(
+            Long contaId,
+            TransacaoApiResponse transacao) {
+    }
+
+    private record PixDevolucaoHistorico(
+            String originalEndToEndId,
+            Long transacaoOriginalId,
+            BigDecimal valorOriginal,
+            BigDecimal valorDevolvido,
+            BigDecimal saldoDevolvivel,
+            boolean excedeValorOriginal,
+            long totalSolicitacoes,
+            int pagina,
+            int tamanhoPagina,
+            List<CorePixDevolucao> devolucoes) {
+    }
+
+    private record CorePixDevolucao(
+            String refundId,
+            BigDecimal valor,
+            String motivo,
+            String status,
+            java.time.LocalDateTime criadaEm,
+            Long transacaoDevolucaoId,
+            Boolean lancamentosConciliados) {
     }
 }
