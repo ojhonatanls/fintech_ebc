@@ -151,6 +151,15 @@ class TenantShardRoutingApi:
     def __call__(self, environ, start_response):
         method = environ.get("REQUEST_METHOD", "")
         path = environ.get("PATH_INFO", "")
+        if path == "/health":
+            if method == "GET":
+                return self._respond(start_response, "200 OK", {"status": "UP"})
+            return self._respond(
+                start_response,
+                "405 Method Not Allowed",
+                {"error": "method_not_allowed"},
+                [("Allow", "GET")],
+            )
         if method != "POST":
             return self._respond(
                 start_response,
