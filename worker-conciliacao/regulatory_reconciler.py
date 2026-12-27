@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0.00")
-_SUPPORTED_RAILS = frozenset({"PIX", "TED", "BOLETO"})
+_SUPPORTED_RAILS = frozenset({"PIX", "TED", "BOLETO", "CARD"})
 _MAXIMUM_BATCH_SIZE = 50_000
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 _EVENT_TRANSACTION_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}\Z")
@@ -671,14 +671,26 @@ class BacenReportReconciler:
             raise ValueError(
                 f"settlement transaction {row_number} is outside the reference date"
             )
+        risk_assessment_digest = event.get("riskAssessmentDigest")
+        if risk_assessment_digest is not None and (
+            not isinstance(risk_assessment_digest, str)
+            or not _DIGEST_PATTERN.fullmatch(risk_assessment_digest)
+        ):
+            raise ValueError(
+                f"settlement transaction {row_number} has an invalid risk assessment digest"
+            )
         canonical = (
             f"{transaction_id}|{rail}|{raw_amount}|{settled_at_value}"
         )
-        return {
+        transaction = {
             "transaction_id": transaction_id,
             "rail": rail,
             "amount": amount,
-        }, canonical
+        }
+        if risk_assessment_digest is not None:
+            canonical += f"|{risk_assessment_digest}"
+            transaction["risk_assessment_digest"] = risk_assessment_digest
+        return transaction, canonical
 
     def _verify_event_digest(
         self,
