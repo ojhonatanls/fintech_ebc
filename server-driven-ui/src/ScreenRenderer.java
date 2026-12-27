@@ -293,6 +293,7 @@ public class ScreenRenderer {
                 throw new IllegalArgumentException("Valor de devolucao PIX invalido");
             }
             String status = textoObrigatorio(refund, "status", 32);
+            String statusLabel = rotuloStatusDevolucaoPix(status);
             String createdAt = textoObrigatorio(refund, "criadaEm", 40);
             validarDataHoraLocal(createdAt);
             if (index < limit) {
@@ -301,7 +302,7 @@ public class ScreenRenderer {
                         .append("\"><Amount currency=\"BRL\">")
                         .append(escaparXml(formatarDecimal(amount)))
                         .append("</Amount><Status>")
-                        .append(escaparXml(status))
+                        .append(escaparXml(statusLabel))
                         .append("</Status><CreatedAt>")
                         .append(escaparXml(createdAt))
                         .append("</CreatedAt></PixRefund>");
@@ -311,6 +312,14 @@ public class ScreenRenderer {
             xml.append("<Empty>").append(escaparXml(emptyLabel)).append("</Empty>");
         }
         return xml.append("</PixRefunds>").toString();
+    }
+
+    private String rotuloStatusDevolucaoPix(String status) {
+        return switch (status) {
+            case "CONCLUIDA" -> "Concluida";
+            case "PROCESSANDO" -> "Em processamento";
+            default -> status;
+        };
     }
 
     private JsonNode arrayMobileObrigatorio(JsonNode node, String field) {
