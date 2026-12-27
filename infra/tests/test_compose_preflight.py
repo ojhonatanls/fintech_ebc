@@ -60,6 +60,22 @@ def valid_compose_config():
             "dynamodb-init": service(
                 profiles=["local-data"],
                 depends_on={"dynamodb-local": {"condition": "service_started"}}),
+            "session-events-worker": service(
+                profiles=["local-data"],
+                environment={
+                    "AWS_ACCESS_KEY_ID": "local",
+                    "AWS_REGION": "us-east-1",
+                    "AWS_SECRET_ACCESS_KEY": "local",
+                    "DYNAMODB_ENDPOINT_URL": "http://dynamodb-local:8000",
+                    "DYNAMODB_SESSION_TABLE": "ebc-sessions",
+                    "KAFKA_BOOTSTRAP_SERVERS": "kafka:29092",
+                    "KAFKA_SESSION_GROUP": "ebc-session-state-worker",
+                    "KAFKA_SESSION_TOPIC": "ebc-session-lifecycle",
+                },
+                depends_on={
+                    "kafka": {"condition": "service_healthy"},
+                    "dynamodb-init": {"condition": "service_completed_successfully"},
+                }),
         }
     }
 
@@ -68,11 +84,14 @@ class ComposePreflightValidationTests(unittest.TestCase):
     def test_returns_service_and_loopback_port_summary_without_environment_values(self):
         result = validate_compose(valid_compose_config())
 
-        self.assertEqual(10, result["serviceCount"])
+        self.assertEqual(11, result["serviceCount"])
         self.assertIn("dynamodb-local", result["services"])
+        self.assertIn("session-events-worker", result["services"])
         self.assertIn("postgres:5433/tcp", result["publishedPorts"])
         self.assertNotIn("never-display-this", json.dumps(result))
         self.assertNotIn("also-never-display-this", json.dumps(result))
+        self.assertNotIn("AWS_ACCESS_KEY_ID", json.dumps(result))
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", json.dumps(result))
 
     def test_handles_large_service_inventory(self):
         config = valid_compose_config()
@@ -82,7 +101,7 @@ class ComposePreflightValidationTests(unittest.TestCase):
 
         result = validate_compose(config)
 
-        self.assertEqual(5010, result["serviceCount"])
+        self.assertEqual(5011, result["serviceCount"])
         self.assertIn("load-worker-4999", result["services"])
 
     def test_rejects_missing_required_service(self):
@@ -164,6 +183,33 @@ class ComposePreflightValidationTests(unittest.TestCase):
         config = valid_compose_config()
         config["services"]["dynamodb-init"]["depends_on"] = {}
         with self.assertRaisesRegex(ComposePreflightError, "must wait"):
+            validate_compose(config)
+
+    def test_session_worker_waits_for_ready_kafka_and_initialized_table(self):
+        config = valid_compose_config()
+        config["services"]["session-events-worker"]["depends_on"]["kafka"] = {
+            "condition": "service_started"
+        }
+        with self.assertRaisesRegex(ComposePreflightError, "wait for Kafka health"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        config["services"]["session-events-worker"]["depends_on"]["dynamodb-init"] = {
+            "condition": "service_started"
+        }
+        with self.assertRaisesRegex(
+                ComposePreflightError, "wait for DynamoDB initialization"):
+            validate_compose(config)
+
+    def test_session_worker_requires_local_profile_and_nonempty_runtime_configuration(self):
+        config = valid_compose_config()
+        config["services"]["session-events-worker"]["profiles"] = []
+        with self.assertRaisesRegex(ComposePreflightError, "local-data profile"):
+            validate_compose(config)
+
+        config = valid_compose_config()
+        del config["services"]["session-events-worker"]["environment"]["KAFKA_SESSION_TOPIC"]
+        with self.assertRaisesRegex(ComposePreflightError, "KAFKA_SESSION_TOPIC"):
             validate_compose(config)
 
     def test_rejects_non_object_compose_service_maps(self):
