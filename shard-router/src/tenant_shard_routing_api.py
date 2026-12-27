@@ -8,8 +8,16 @@ from tenant_shard_router import TenantRouteDecision, TenantShardRouter
 
 
 _SCHEMA_VERSION = "1.0"
+_SCHEMA_VERSION_V2 = "2.0"
 _MAXIMUM_BODY_BYTES = 4096
 _MAXIMUM_BATCH_TENANTS = 32
+
+
+class TopologyGenerationMismatch(Exception):
+    def __init__(self, expected: int, actual: int):
+        super().__init__("topology_generation_changed")
+        self.expected = expected
+        self.actual = actual
 
 
 class TenantShardRoutingApi:
@@ -27,12 +35,48 @@ class TenantShardRoutingApi:
         route = self._router.preview_route(tenant_id)
         return self._route_response(tenant_id, route)
 
+    def resolve_at_generation(self, payload: Mapping[str, object]) -> dict[str, object]:
+        if not isinstance(payload, Mapping):
+            raise ValueError("request body must be an object")
+        if set(payload) != {"tenantId", "expectedTopologyGeneration"}:
+            raise ValueError("request body must contain tenantId and expectedTopologyGeneration")
+        tenant_id = self._validate_tenant_id(payload.get("tenantId"))
+        expected = self._validate_topology_generation(
+            payload.get("expectedTopologyGeneration"))
+        route = self._router.preview_route(tenant_id)
+        self._require_generation(expected, route.topology_generation)
+        return self._route_response(tenant_id, route, _SCHEMA_VERSION_V2)
+
     def resolve_many(self, payload: Mapping[str, object]) -> dict[str, object]:
         if not isinstance(payload, Mapping):
             raise ValueError("request body must be an object")
         if set(payload) != {"tenantIds"}:
             raise ValueError("request body must contain only tenantIds")
-        tenant_ids = payload.get("tenantIds")
+        return self._resolve_many(payload.get("tenantIds"), _SCHEMA_VERSION)
+
+    def resolve_many_at_generation(
+        self,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        if not isinstance(payload, Mapping):
+            raise ValueError("request body must be an object")
+        if set(payload) != {"tenantIds", "expectedTopologyGeneration"}:
+            raise ValueError(
+                "request body must contain tenantIds and expectedTopologyGeneration")
+        expected = self._validate_topology_generation(
+            payload.get("expectedTopologyGeneration"))
+        return self._resolve_many(
+            payload.get("tenantIds"),
+            _SCHEMA_VERSION_V2,
+            expected,
+        )
+
+    def _resolve_many(
+        self,
+        tenant_ids: object,
+        schema_version: str,
+        expected_generation: int | None = None,
+    ) -> dict[str, object]:
         if (
             not isinstance(tenant_ids, list)
             or not tenant_ids
@@ -51,25 +95,29 @@ class TenantShardRoutingApi:
         if len(routes) != len(tenant_ids):
             raise ValueError("resolved route count does not match tenantIds")
         decisions = [
-            self._route_response(tenant_id, route)
+            self._route_response(tenant_id, route, schema_version)
             for tenant_id, route in zip(tenant_ids, routes)
         ]
         generations = {route.topology_generation for route in routes}
         if len(generations) != 1:
             raise ValueError("batch routes must use one topology generation")
         generation = routes[0].topology_generation
+        if expected_generation is not None:
+            self._require_generation(expected_generation, generation)
         return {
-            "schemaVersion": _SCHEMA_VERSION,
+            "schemaVersion": schema_version,
             "topologyGeneration": generation,
             "decisionCount": len(decisions),
             "decisions": decisions,
-            "decisionDigest": self._batch_digest(generation, decisions),
+            "decisionDigest": self._batch_digest(
+                generation, decisions, schema_version),
         }
 
     def _route_response(
         self,
         tenant_id: str,
         route: TenantRouteDecision,
+        schema_version: str = _SCHEMA_VERSION,
     ) -> dict[str, object]:
         if route.tenant_id != tenant_id:
             raise ValueError("resolved tenantId does not match the request")
@@ -82,7 +130,7 @@ class TenantShardRoutingApi:
         ):
             raise ValueError("resolved topologyGeneration is invalid")
         response = {
-            "schemaVersion": _SCHEMA_VERSION,
+            "schemaVersion": schema_version,
             "tenantId": route.tenant_id,
             "shardId": route.shard_id,
             "topologyGeneration": route.topology_generation,
@@ -110,7 +158,12 @@ class TenantShardRoutingApi:
                 {"error": "method_not_allowed"},
                 [("Allow", "POST")],
             )
-        if path not in {"/v1/tenant-routes", "/v1/tenant-routes/batch"}:
+        if path not in {
+            "/v1/tenant-routes",
+            "/v1/tenant-routes/batch",
+            "/v2/tenant-routes",
+            "/v2/tenant-routes/batch",
+        }:
             return self._respond(
                 start_response,
                 "404 Not Found",
@@ -160,9 +213,17 @@ class TenantShardRoutingApi:
                 object_pairs_hook=self._unique_object,
             )
             response = (
-                self.resolve_many(payload)
-                if path == "/v1/tenant-routes/batch"
-                else self.resolve(payload)
+                self._resolve_http_request(path, payload)
+            )
+        except TopologyGenerationMismatch as mismatch:
+            return self._respond(
+                start_response,
+                "409 Conflict",
+                {
+                    "error": "topology_generation_changed",
+                    "expectedTopologyGeneration": mismatch.expected,
+                    "actualTopologyGeneration": mismatch.actual,
+                },
             )
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             return self._respond(
@@ -217,9 +278,10 @@ class TenantShardRoutingApi:
         self,
         generation: int,
         decisions: list[Mapping[str, object]],
+        schema_version: str = _SCHEMA_VERSION,
     ) -> str:
         digest = sha256()
-        for value in (_SCHEMA_VERSION, str(generation), str(len(decisions))):
+        for value in (schema_version, str(generation), str(len(decisions))):
             encoded = value.encode("utf-8")
             digest.update(struct.pack(">I", len(encoded)))
             digest.update(encoded)
@@ -229,6 +291,28 @@ class TenantShardRoutingApi:
                 digest.update(struct.pack(">I", len(encoded)))
                 digest.update(encoded)
         return digest.hexdigest()
+
+    def _resolve_http_request(
+        self,
+        path: str,
+        payload: Mapping[str, object],
+    ) -> dict[str, object]:
+        if path == "/v1/tenant-routes":
+            return self.resolve(payload)
+        if path == "/v1/tenant-routes/batch":
+            return self.resolve_many(payload)
+        if path == "/v2/tenant-routes":
+            return self.resolve_at_generation(payload)
+        return self.resolve_many_at_generation(payload)
+
+    def _validate_topology_generation(self, value: object) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("expectedTopologyGeneration must be a nonnegative integer")
+        return value
+
+    def _require_generation(self, expected: int, actual: int) -> None:
+        if expected != actual:
+            raise TopologyGenerationMismatch(expected, actual)
 
     def _respond(
         self,
