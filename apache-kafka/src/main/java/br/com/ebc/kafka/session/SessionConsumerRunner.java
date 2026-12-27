@@ -2,13 +2,23 @@ package br.com.ebc.kafka.session;
 
 import br.com.ebc.dynamodb.session.DynamoDbSessionEventStore;
 import br.com.ebc.dynamodb.session.SessionEventStore;
+import br.com.ebc.observability.TransactionMetricsSnapshot;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder;
+import software.amazon.awssdk.services.dynamodb.model.TableStatus;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.Set;
 
 public final class SessionConsumerRunner {
+
+    private static final System.Logger LOG =
+            System.getLogger(SessionConsumerRunner.class.getName());
 
     private SessionConsumerRunner() {
     }
@@ -25,18 +35,47 @@ public final class SessionConsumerRunner {
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-        try (DynamoDbClient dynamoDbClient = DynamoDbClient.builder()
-                .region(Region.of(region))
-                .build()) {
+        try (DynamoDbClient dynamoDbClient = createDynamoDbClient(region)) {
+            TableStatus tableStatus = dynamoDbClient.describeTable(request ->
+                    request.tableName(tableName)).table().tableStatus();
+            if (tableStatus != TableStatus.ACTIVE) {
+                throw new IllegalStateException("EBC_SES_TABLE_NOT_ACTIVE");
+            }
             SessionEventStore store = new DynamoDbSessionEventStore(dynamoDbClient, tableName);
             SessionEventProcessor processor = new SessionEventProcessor(objectMapper, store);
             try (KafkaSessionConsumer consumer = KafkaSessionConsumerFactory.create(
                     bootstrapServers, groupId, topic, processor)) {
                 while (!Thread.currentThread().isInterrupted()) {
-                    consumer.pollAndApply();
+                    int received = consumer.pollAndApply();
+                    if (received > 0) {
+                        TransactionMetricsSnapshot snapshot =
+                                processor.metricsSnapshot(Instant.now());
+                        LOG.log(System.Logger.Level.INFO,
+                                "EBC_SES_BATCH read={0} applied={1} duplicate={2} stale={3}",
+                                received,
+                                snapshot.sessionEventAppliedCount(),
+                                snapshot.sessionEventDuplicateCount(),
+                                snapshot.sessionEventStaleCount());
+                    }
                 }
             }
         }
+    }
+
+    private static DynamoDbClient createDynamoDbClient(String region) {
+        DynamoDbClientBuilder builder = DynamoDbClient.builder()
+                .region(Region.of(region));
+        String endpoint = System.getenv("DYNAMODB_ENDPOINT_URL");
+        if (endpoint != null && !endpoint.isBlank()) {
+            URI uri = URI.create(endpoint);
+            if (uri.getHost() == null
+                    || uri.getScheme() == null
+                    || !Set.of("http", "https").contains(uri.getScheme())) {
+                throw new IllegalArgumentException("DYNAMODB_ENDPOINT_URL is invalid");
+            }
+            builder.endpointOverride(uri);
+        }
+        return builder.build();
     }
 
     private static String requiredEnvironment(String name) {
