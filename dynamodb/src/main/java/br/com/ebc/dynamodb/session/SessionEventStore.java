@@ -6,6 +6,7 @@ public interface SessionEventStore {
 
     enum ApplyResult {
         APPLIED,
+        DUPLICATE,
         STALE
     }
 }
