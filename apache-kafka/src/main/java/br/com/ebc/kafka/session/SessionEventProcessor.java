@@ -43,7 +43,17 @@ public class SessionEventProcessor {
             SessionLifecycleEvent event = objectMapper.readerFor(SessionLifecycleEvent.class)
                     .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                     .readValue(payload);
-            SessionEventStore.ApplyResult result = sessionEventStore.apply(event);
+            SessionEventStore.ApplyResult result;
+            try {
+                result = sessionEventStore.apply(event);
+            } catch (IllegalStateException conflict) {
+                if ("EBC_SES_VERSION_CONFLICT".equals(conflict.getMessage())) {
+                    metricsAggregator.recordSessionEventOutcome(
+                            TransactionMetricsAggregator.SessionEventOutcome.CONFLICT,
+                            Instant.now().truncatedTo(ChronoUnit.SECONDS));
+                }
+                throw conflict;
+            }
             metricsAggregator.recordSessionEventOutcome(
                     TransactionMetricsAggregator.SessionEventOutcome.valueOf(result.name()),
                     Instant.now().truncatedTo(ChronoUnit.SECONDS));
@@ -55,5 +65,9 @@ public class SessionEventProcessor {
 
     public TransactionMetricsSnapshot metricsSnapshot(Instant asOf) {
         return metricsAggregator.snapshot(asOf);
+    }
+
+    public void recordBatchCommitFailure(Instant occurredAt) {
+        metricsAggregator.recordSessionBatchCommitFailure(occurredAt);
     }
 }
