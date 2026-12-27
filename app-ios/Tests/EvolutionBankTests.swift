@@ -50,6 +50,56 @@ final class EvolutionBankTests: XCTestCase {
         XCTAssertThrowsError(try orphanFeed.validate())
     }
 
+    func testDecodesOptionalTransactionStatusAndRetainsLegacyFeed() throws {
+        let statusFeed = try decodeFeed(
+            Self.makeFeed(
+                transactions: "[\(Self.transaction(status: "CONCLUIDA"))]"
+            )
+        )
+        try statusFeed.validate()
+        XCTAssertEqual("CONCLUIDA", statusFeed.ultimasTransacoes.first?.status)
+
+        let legacyFeed = try decodeFeed(Self.makeFeed())
+        try legacyFeed.validate()
+        XCTAssertNil(legacyFeed.ultimasTransacoes.first?.status)
+
+        let emptyStatusFeed = try decodeFeed(
+            Self.makeFeed(
+                transactions: "[\(Self.transaction(status: " "))]"
+            )
+        )
+        XCTAssertThrowsError(try emptyStatusFeed.validate())
+    }
+
+    func testAcceptsNullStatusAndLegacyFieldsAtOneCentBoundary() throws {
+        let legacyTransaction = """
+        {
+          "transacaoId": 9002,
+          "contaId": 101,
+          "valor": 0.01,
+          "tipo": "CARTAO",
+          "descricao": "Compra",
+          "status": null,
+          "criadaEm": "2026-12-07T10:30:45",
+          "referenciaLegada": null
+        }
+        """
+        let feed = try decodeFeed(
+            Self.makeFeed(
+                total: "120.51",
+                transactions: "[\(legacyTransaction)]"
+            )
+        )
+
+        try feed.validate()
+
+        XCTAssertNil(feed.ultimasTransacoes.first?.status)
+        XCTAssertEqual(
+            Decimal(string: "0.01"),
+            feed.ultimasTransacoes.first?.valor
+        )
+    }
+
     func testRejectsMalformedGenerationTimeAndOversizedFeeds() throws {
         let malformedDate = try decodeFeed(Self.makeFeed(generatedAt: "yesterday"))
         XCTAssertThrowsError(try malformedDate.validate())
@@ -151,15 +201,18 @@ final class EvolutionBankTests: XCTestCase {
     private static func transaction(
         id: Int64 = 9001,
         accountId: Int64 = 101,
-        amount: String = "12.30"
+        amount: String = "12.30",
+        status: String? = nil
     ) -> String {
-        """
+        let statusField = status.map { "\"status\": \"\($0)\"," } ?? ""
+        return """
         {
           "transacaoId": \(id),
           "contaId": \(accountId),
           "valor": \(amount),
           "tipo": "PIX",
           "descricao": "Transferencia recebida",
+          \(statusField)
           "criadaEm": "2026-12-07T10:30:45"
         }
         """
