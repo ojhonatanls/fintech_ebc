@@ -68,7 +68,8 @@ class ScreenRendererMobileFeedTest {
                   "components": [
                     {"id": "welcome-copy", "type": "text", "text": "Conta digital"},
                     {"id": "accounts", "type": "account-list", "title": "Contas"},
-                    {"id": "transactions", "type": "transaction-list", "title": "Transacoes"}
+                    {"id": "transactions", "type": "transaction-list", "title": "Transacoes"},
+                    {"id": "pix-refunds", "type": "pix-refund-list", "title": "Devolucoes"}
                   ]
                 }
                 """);
@@ -79,6 +80,66 @@ class ScreenRendererMobileFeedTest {
         assertTrue(rendered.contains("<Text id=\"welcome-copy\">Conta digital</Text>"));
         assertTrue(rendered.contains("<Empty>Nenhuma conta disponivel</Empty>"));
         assertTrue(rendered.contains("<Empty>Nenhuma transacao disponivel</Empty>"));
+        assertTrue(rendered.contains("<Empty>Nenhuma devolucao PIX disponivel</Empty>"));
+    }
+
+    @Test
+    void rendersRefundStateAndCentBoundaryFromTheMobileFeed() throws Exception {
+        JsonNode feed = objectMapper.readTree("""
+                {
+                  "geradoEm":"2026-12-26T11:23:00Z",
+                  "saldoTotal":0.00,
+                  "contas":[],
+                  "ultimasTransacoes":[],
+                  "pixDevolucoes":[
+                    {"refundId":"MED<&>31","transacaoOriginalId":101,
+                     "transacaoDevolucaoId":102,"valor":0.01,"status":"PROCESSANDO",
+                     "criadaEm":"2026-12-26T10:20:00","campoLegado":null}
+                  ]
+                }
+                """);
+
+        String rendered = renderer.renderMobileFeedScreen(mobileHomeConfig(), feed);
+
+        assertTrue(rendered.contains("<PixRefunds id=\"pix-refunds\">"));
+        assertTrue(rendered.contains("id=\"MED&lt;&amp;&gt;31\""));
+        assertTrue(rendered.contains("<Amount currency=\"BRL\">0.01</Amount>"));
+        assertTrue(rendered.contains("<Status>PROCESSANDO</Status>"));
+    }
+
+    @Test
+    void rejectsDuplicateRefundIdsInvalidMoneyAndMalformedRefundTimes() throws Exception {
+        ObjectNode duplicate = (ObjectNode) emptyFeed();
+        ArrayNode refunds = objectMapper.createArrayNode();
+        refunds.add(objectMapper.readTree("""
+                {"refundId":"MED-1","transacaoOriginalId":101,"valor":0.01,
+                 "status":"CONCLUIDA","criadaEm":"2026-12-26T10:20:00"}
+                """));
+        refunds.add(objectMapper.readTree("""
+                {"refundId":"MED-1","transacaoOriginalId":101,"valor":0.01,
+                 "status":"CONCLUIDA","criadaEm":"2026-12-26T10:20:00"}
+                """));
+        duplicate.set("pixDevolucoes", refunds);
+        assertThrows(IllegalArgumentException.class,
+                () -> renderer.renderMobileFeedScreen(mobileHomeConfig(), duplicate));
+
+        ObjectNode negative = (ObjectNode) emptyFeed();
+        negative.set("pixDevolucoes", objectMapper.createArrayNode().add(
+                objectMapper.readTree("""
+                        {"refundId":"MED-2","transacaoOriginalId":101,"valor":-0.01,
+                         "status":"CONCLUIDA","criadaEm":"2026-12-26T10:20:00"}
+                        """)));
+        assertThrows(IllegalArgumentException.class,
+                () -> renderer.renderMobileFeedScreen(mobileHomeConfig(), negative));
+
+        ObjectNode malformedDate = (ObjectNode) emptyFeed();
+        malformedDate.set("pixDevolucoes", objectMapper.createArrayNode().add(
+                objectMapper.readTree("""
+                        {"refundId":"MED-3","transacaoOriginalId":101,"valor":0.01,
+                         "status":"CONCLUIDA","criadaEm":"ontem"}
+                        """)));
+        assertThrows(IllegalArgumentException.class,
+                () -> renderer.renderMobileFeedScreen(mobileHomeConfig(), malformedDate));
     }
 
     @Test
