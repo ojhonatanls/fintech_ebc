@@ -13,6 +13,12 @@ import java.util.UUID;
 
 public class TransactionMetricsAggregator {
 
+    public enum SessionEventOutcome {
+        APPLIED,
+        DUPLICATE,
+        STALE
+    }
+
     private static final int RATE_SCALE = 3;
     private static final int LATENCY_SCALE = 3;
     private static final int ERROR_RATE_SCALE = 2;
@@ -58,6 +64,18 @@ public class TransactionMetricsAggregator {
         }
     }
 
+    public synchronized void recordSessionEventOutcome(
+            SessionEventOutcome outcome,
+            Instant occurredAt) {
+        Objects.requireNonNull(outcome, "Session event outcome is required");
+        MetricBucket bucket = bucket(occurredAt);
+        switch (outcome) {
+            case APPLIED -> bucket.sessionEventAppliedCount++;
+            case DUPLICATE -> bucket.sessionEventDuplicateCount++;
+            case STALE -> bucket.sessionEventStaleCount++;
+        }
+    }
+
     public synchronized void recordPixMedRefundReconciliation(
             UUID reconciliationId,
             BigDecimal expectedVolume,
@@ -99,6 +117,9 @@ public class TransactionMetricsAggregator {
         long ledgerLatencySampleCount = 0;
         long spiResponseCount = 0;
         long spiFailureCount = 0;
+        long sessionEventAppliedCount = 0;
+        long sessionEventDuplicateCount = 0;
+        long sessionEventStaleCount = 0;
         long pixMedRefundReconciliationCount = 0;
         long pixMedRefundDivergenceCount = 0;
         BigDecimal ledgerLatencyTotal = BigDecimal.ZERO;
@@ -111,6 +132,9 @@ public class TransactionMetricsAggregator {
             ledgerLatencyTotal = ledgerLatencyTotal.add(bucket.ledgerLatencyTotal);
             spiResponseCount += bucket.spiResponseCount;
             spiFailureCount += bucket.spiFailureCount;
+            sessionEventAppliedCount += bucket.sessionEventAppliedCount;
+            sessionEventDuplicateCount += bucket.sessionEventDuplicateCount;
+            sessionEventStaleCount += bucket.sessionEventStaleCount;
             pixMedRefundReconciliationCount += bucket.pixMedRefundReconciliationCount;
             pixMedRefundDivergenceCount += bucket.pixMedRefundDivergenceCount;
             pixMedRefundAbsoluteVariance = pixMedRefundAbsoluteVariance.add(
@@ -144,6 +168,9 @@ public class TransactionMetricsAggregator {
                 errorRate,
                 windowStart,
                 asOf,
+                sessionEventAppliedCount,
+                sessionEventDuplicateCount,
+                sessionEventStaleCount,
                 pixMedRefundReconciliationCount,
                 pixMedRefundDivergenceCount,
                 pixMedRefundAbsoluteVariance.setScale(2, RoundingMode.HALF_UP));
@@ -179,6 +206,9 @@ public class TransactionMetricsAggregator {
         private long ledgerLatencySampleCount;
         private long spiResponseCount;
         private long spiFailureCount;
+        private long sessionEventAppliedCount;
+        private long sessionEventDuplicateCount;
+        private long sessionEventStaleCount;
         private long pixMedRefundReconciliationCount;
         private long pixMedRefundDivergenceCount;
         private BigDecimal pixMedRefundAbsoluteVariance = BigDecimal.ZERO;
