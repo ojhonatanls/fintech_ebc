@@ -74,15 +74,72 @@ class DynamoDbSessionEventStoreTest {
     }
 
     @Test
-    void identifiesOlderAndDuplicateVersionsAsStaleWithoutHidingOtherFailures() {
+    void classifiesOlderVersionsAsStale() {
         when(client.putItem(any(PutItemRequest.class))).thenThrow(
                 ConditionalCheckFailedException.builder().message("stale version").build());
+        when(client.getItem(any(GetItemRequest.class))).thenReturn(
+                GetItemResponse.builder().item(storedItem(
+                        2,
+                        SessionAction.RENEWED,
+                        "evt-22",
+                        STARTED_AT.plusSeconds(60),
+                        STARTED_AT.plusSeconds(3600))).build());
 
         assertEquals(
                 SessionEventStore.ApplyResult.STALE,
                 store.apply(event(SessionAction.RENEWED, 1,
                         Instant.parse("2026-12-09T10:00:00Z"))));
         verify(client).putItem(any(PutItemRequest.class));
+    }
+
+    @Test
+    void recognizesAnExactVersionReplay() {
+        when(client.putItem(any(PutItemRequest.class))).thenThrow(
+                ConditionalCheckFailedException.builder().message("stale version").build());
+        when(client.getItem(any(GetItemRequest.class))).thenReturn(
+                GetItemResponse.builder().item(storedItem(
+                        1,
+                        SessionAction.RENEWED,
+                        "evt-11",
+                        STARTED_AT,
+                        STARTED_AT.plusSeconds(86_400))).build());
+        SessionLifecycleEvent replay = new SessionLifecycleEvent(
+                "evt-11",
+                "session-22",
+                "principal-33",
+                SessionAction.RENEWED,
+                1,
+                STARTED_AT.plusNanos(400_000),
+                STARTED_AT.plusSeconds(86_400).plusNanos(400_000));
+
+        assertEquals(
+                SessionEventStore.ApplyResult.DUPLICATE,
+                store.apply(replay));
+        ArgumentCaptor<GetItemRequest> request = ArgumentCaptor.forClass(GetItemRequest.class);
+        verify(client).getItem(request.capture());
+        assertTrue(request.getValue().consistentRead());
+    }
+
+    @Test
+    void rejectsConflictingPayloadsAtTheSameVersion() {
+        when(client.putItem(any(PutItemRequest.class))).thenThrow(
+                ConditionalCheckFailedException.builder().message("stale version").build());
+        when(client.getItem(any(GetItemRequest.class))).thenReturn(
+                GetItemResponse.builder().item(storedItem(
+                        1,
+                        SessionAction.RENEWED,
+                        "evt-11",
+                        STARTED_AT,
+                        STARTED_AT.plusSeconds(86_400))).build());
+
+        IllegalStateException conflict = assertThrows(
+                IllegalStateException.class,
+                () -> store.apply(event(
+                        SessionAction.STARTED,
+                        1,
+                        STARTED_AT.plusSeconds(86_400))));
+
+        assertEquals("EBC_SES_VERSION_CONFLICT", conflict.getMessage());
     }
 
     @Test
@@ -158,6 +215,22 @@ class DynamoDbSessionEventStoreTest {
                 version,
                 STARTED_AT,
                 expiresAt);
+    }
+
+    private Map<String, AttributeValue> storedItem(
+            long version,
+            SessionAction action,
+            String eventId,
+            Instant occurredAt,
+            Instant expiresAt) {
+        return Map.of(
+                "sessionId", text("session-22"),
+                "principalId", text("principal-33"),
+                "state", text(action.name()),
+                "version", number(Long.toString(version)),
+                "lastEventId", text(eventId),
+                "occurredAtEpochSeconds", number(Long.toString(occurredAt.getEpochSecond())),
+                "expiresAtEpochSeconds", number(Long.toString(expiresAt.getEpochSecond())));
     }
 
     private static AttributeValue text(String value) {
