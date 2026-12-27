@@ -62,6 +62,8 @@ class BacenReport:
     reversed_count: int = 0
     risk_assessment_count: int = 0
     risk_assessment_digest: str | None = None
+    evidence_object_key: str | None = None
+    evidence_object_sha256: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         payload = {
@@ -89,6 +91,9 @@ class BacenReport:
                 for aggregate in self.rails
             ],
         }
+        if self.evidence_object_key is not None:
+            payload["evidenceObjectKey"] = self.evidence_object_key
+            payload["evidenceObjectSha256"] = self.evidence_object_sha256
         payload["reportDigest"] = hashlib.sha256(
             json.dumps(
                 payload,
@@ -107,7 +112,7 @@ class BacenReport:
         output = io.StringIO(newline="")
         writer = csv.writer(output, lineterminator="\n")
         report_digest = self.as_dict()["reportDigest"]
-        writer.writerow((
+        headers = (
             "institution_code",
             "reference_date",
             "rail",
@@ -120,9 +125,12 @@ class BacenReport:
             "risk_assessment_count",
             "risk_assessment_digest",
             "report_digest",
-        ))
+        )
+        if self.evidence_object_key is not None:
+            headers += ("evidence_object_key", "evidence_object_sha256")
+        writer.writerow(headers)
         for rail in self.rails:
-            writer.writerow((
+            row = (
                 self.institution_code,
                 self.reference_date.isoformat(),
                 rail.rail,
@@ -135,7 +143,10 @@ class BacenReport:
                 self.risk_assessment_count,
                 self.risk_assessment_digest or "",
                 report_digest,
-            ))
+            )
+            if self.evidence_object_key is not None:
+                row += (self.evidence_object_key, self.evidence_object_sha256)
+            writer.writerow(row)
         return output.getvalue()
 
 
@@ -146,6 +157,7 @@ class BacenRegulatoryETL:
         reference_date: date,
         settlement_events: Iterable[Mapping[str, object] | str],
         generated_at: datetime | None = None,
+        evidence_manifest: Mapping[str, object] | None = None,
     ) -> BacenReport:
         if not isinstance(reference_date, date) or isinstance(reference_date, datetime):
             raise ValueError("reference_date must be a calendar date")
@@ -192,11 +204,11 @@ class BacenRegulatoryETL:
                         f"MED refund event {row_number} changes refund identity"
                     )
                 if any(
-                    prior["occurred_at"] == refund["occurred_at"]
+                    prior["status_sequence"] == refund["status_sequence"]
                     for prior in prior_events
                 ):
                     raise ValueError(
-                        f"MED refund event {row_number} conflicts at the same instant"
+                        f"MED refund event {row_number} conflicts at the same sequence"
                     )
                 prior_events.append(refund)
             else:
@@ -210,7 +222,7 @@ class BacenRegulatoryETL:
             latest = None
             for refund in sorted(
                 refund_history,
-                key=lambda item: item["occurred_at"],
+                key=lambda item: item["status_sequence"],
             ):
                 if prior_status is not None and refund["status"] != prior_status:
                     if refund["status"] not in _REFUND_TRANSITIONS[prior_status]:
@@ -232,11 +244,16 @@ class BacenRegulatoryETL:
                     "status": "REVERSED",
                 })
 
+        evidence_reference = self._evidence_reference(
+            evidence_manifest,
+            reference_date,
+        )
         return self.build_report(
             institution_code,
             reference_date,
             source_rows,
             generated_at,
+            *(evidence_reference or (None, None)),
         )
 
     def _append_settlement_row(
@@ -261,6 +278,8 @@ class BacenRegulatoryETL:
         reference_date: date,
         source_rows: Iterable[Mapping[str, object]],
         generated_at: datetime | None = None,
+        evidence_object_key: str | None = None,
+        evidence_object_sha256: str | None = None,
     ) -> BacenReport:
         institution = self._required_text(institution_code, "institution_code")
         if not institution.isdigit() or len(institution) != 8:
@@ -270,6 +289,14 @@ class BacenRegulatoryETL:
         generated = generated_at or datetime.now(timezone.utc)
         if not isinstance(generated, datetime) or generated.tzinfo is None:
             raise ValueError("generated_at must be timezone-aware")
+        if (evidence_object_key is None) != (evidence_object_sha256 is None):
+            raise ValueError("evidence object key and digest must be supplied together")
+        if evidence_object_key is not None:
+            self._validate_evidence_reference(
+                evidence_object_key,
+                evidence_object_sha256,
+                reference_date,
+            )
 
         records, source_digest = self._extract(source_rows, reference_date)
         aggregates = self._aggregate(records)
@@ -305,7 +332,59 @@ class BacenRegulatoryETL:
             reversed_count,
             len(risk_records),
             risk_assessment_digest,
+            evidence_object_key,
+            evidence_object_sha256,
         )
+
+    def _evidence_reference(
+        self,
+        manifest: Mapping[str, object] | None,
+        reference_date: date,
+    ) -> tuple[str, str] | None:
+        if manifest is None:
+            return None
+        if not isinstance(manifest, Mapping):
+            raise ValueError("PIX MED evidence manifest must be an object")
+        if (
+            manifest.get("eventType") != "PIX_MED_REFUND_EVIDENCE_BATCH_V1"
+            or manifest.get("retentionScope") != "PIX_MED_CASE_EVIDENCE"
+            or manifest.get("reference_date") != reference_date.isoformat()
+            or isinstance(manifest.get("statusEventCount"), bool)
+            or not isinstance(manifest.get("statusEventCount"), int)
+            or manifest["statusEventCount"] < 1
+        ):
+            raise ValueError("PIX MED evidence manifest does not match the report")
+        object_key = manifest.get("objectKey")
+        object_sha256 = manifest.get("objectSha256")
+        self._validate_evidence_reference(
+            object_key,
+            object_sha256,
+            reference_date,
+        )
+        return object_key, object_sha256
+
+    def _validate_evidence_reference(
+        self,
+        object_key: object,
+        object_sha256: object,
+        reference_date: date,
+    ) -> None:
+        if (
+            not isinstance(object_key, str)
+            or not isinstance(object_sha256, str)
+            or not _DIGEST_PATTERN.fullmatch(object_sha256)
+        ):
+            raise ValueError("PIX MED evidence object reference is invalid")
+        prefix = (
+            f"settlements/pix-med/reference_date={reference_date.isoformat()}/"
+            "batch="
+        )
+        suffix = f"/{object_sha256}.jsonl"
+        batch_segment = object_key[len(prefix):-len(suffix)] if (
+            object_key.startswith(prefix) and object_key.endswith(suffix)
+        ) else ""
+        if not _BATCH_ID_PATTERN.fullmatch(batch_segment):
+            raise ValueError("PIX MED evidence object key is outside its partition")
 
     def _event_mapping(
         self,
@@ -414,6 +493,21 @@ class BacenRegulatoryETL:
         ):
             raise ValueError(f"MED refund event {row_number} has an invalid payload")
 
+        expected_sequence = {
+            "ACCEPTED": 1,
+            "PROCESSING": 2,
+            "REJECTED": 3,
+            "COMPLETED": 3,
+        }[status]
+        status_sequence = event.get("statusSequence", expected_sequence)
+        if (
+            isinstance(status_sequence, bool)
+            or not isinstance(status_sequence, int)
+            or status_sequence != expected_sequence
+        ):
+            raise ValueError(
+                f"MED refund event {row_number} has an invalid status sequence"
+            )
         amount = self._amount(amount_value, row_number)
         if format(amount, ".2f") != amount_value:
             raise ValueError(
@@ -465,6 +559,7 @@ class BacenRegulatoryETL:
             "transaction_id": refund_id.strip(),
             "original_transaction_id": transaction_id.strip(),
             "amount": amount,
+            "status_sequence": status_sequence,
             "status": status,
             "reason": reason,
             "recipient_id": recipient_id.strip(),
