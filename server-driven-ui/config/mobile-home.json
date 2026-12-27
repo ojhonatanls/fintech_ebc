@@ -20,6 +20,13 @@
       "title": "Movimentacoes recentes",
       "limit": 10,
       "emptyLabel": "Nenhuma transacao disponivel"
+    },
+    {
+      "id": "pix-refunds",
+      "type": "pix-refund-list",
+      "title": "Devolucoes PIX",
+      "limit": 10,
+      "emptyLabel": "Nenhuma devolucao PIX disponivel"
     }
   ]
 }
