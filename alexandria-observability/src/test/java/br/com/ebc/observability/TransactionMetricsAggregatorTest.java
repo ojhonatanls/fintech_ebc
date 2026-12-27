@@ -162,12 +162,38 @@ class TransactionMetricsAggregatorTest {
         aggregator.recordSessionEventOutcome(
                 TransactionMetricsAggregator.SessionEventOutcome.STALE,
                 WINDOW_END.minusSeconds(61));
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.CONFLICT,
+                WINDOW_END.minusSeconds(1));
+        aggregator.recordSessionBatchCommitFailure(WINDOW_END);
 
         TransactionMetricsSnapshot snapshot = aggregator.snapshot(WINDOW_END);
 
         assertAll(
                 () -> assertEquals(1, snapshot.sessionEventAppliedCount()),
                 () -> assertEquals(1, snapshot.sessionEventDuplicateCount()),
-                () -> assertEquals(0, snapshot.sessionEventStaleCount()));
+                () -> assertEquals(0, snapshot.sessionEventStaleCount()),
+                () -> assertEquals(1, snapshot.sessionEventConflictCount()),
+                () -> assertEquals(1, snapshot.sessionBatchCommitFailureCount()));
+    }
+
+    @Test
+    void dropsExpiredConflictAndCommitFailureSamplesAtTheWindowBoundary() {
+        TransactionMetricsAggregator aggregator =
+                new TransactionMetricsAggregator(Duration.ofMinutes(1));
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.CONFLICT,
+                WINDOW_END.minusSeconds(61));
+        aggregator.recordSessionBatchCommitFailure(WINDOW_END.minusSeconds(61));
+        aggregator.recordSessionEventOutcome(
+                TransactionMetricsAggregator.SessionEventOutcome.CONFLICT,
+                WINDOW_END.minusSeconds(60));
+
+        TransactionMetricsSnapshot snapshot = aggregator.snapshot(WINDOW_END);
+
+        assertAll(
+                () -> assertEquals(WINDOW_END.minusSeconds(60), snapshot.windowStart()),
+                () -> assertEquals(1, snapshot.sessionEventConflictCount()),
+                () -> assertEquals(0, snapshot.sessionBatchCommitFailureCount()));
     }
 }
