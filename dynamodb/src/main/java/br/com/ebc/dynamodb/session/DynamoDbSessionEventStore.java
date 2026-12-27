@@ -47,7 +47,18 @@ public class DynamoDbSessionEventStore implements SessionEventStore {
                     .build());
             return ApplyResult.APPLIED;
         } catch (ConditionalCheckFailedException staleEvent) {
-            return ApplyResult.STALE;
+            Optional<SessionSnapshot> current = findBySessionId(event.sessionId());
+            if (current.isEmpty()) {
+                throw staleEvent;
+            }
+            SessionSnapshot snapshot = current.get();
+            if (event.version() < snapshot.version()) {
+                return ApplyResult.STALE;
+            }
+            if (isExactReplay(event, snapshot)) {
+                return ApplyResult.DUPLICATE;
+            }
+            throw new IllegalStateException("EBC_SES_VERSION_CONFLICT", staleEvent);
         }
     }
 
@@ -86,6 +97,17 @@ public class DynamoDbSessionEventStore implements SessionEventStore {
         item.put(EXPIRY_ATTRIBUTE,
                 number(Long.toString(event.effectiveExpiry().getEpochSecond())));
         return item;
+    }
+
+    private boolean isExactReplay(SessionLifecycleEvent event, SessionSnapshot snapshot) {
+        return event.version() == snapshot.version()
+                && event.eventId().equals(snapshot.lastEventId())
+                && event.principalId().equals(snapshot.principalId())
+                && event.action() == snapshot.state()
+                && event.occurredAt().getEpochSecond()
+                        == snapshot.occurredAt().getEpochSecond()
+                && event.effectiveExpiry().getEpochSecond()
+                        == snapshot.expiresAt().getEpochSecond();
     }
 
     private AttributeValue text(String value) {
