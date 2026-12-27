@@ -3,6 +3,7 @@ package br.com.ebc.gateway;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -11,11 +12,14 @@ import org.springframework.cloud.gateway.route.Route;
 import org.springframework.cloud.gateway.support.ServerWebExchangeUtils;
 import org.springframework.core.Ordered;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.codec.DecodingException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -112,7 +116,8 @@ public final class GatewayShardRoutingFilter implements GlobalFilter, Ordered {
                     return chain.filter(exchange.mutate()
                             .request(routedRequest)
                             .build());
-                });
+                })
+                .onErrorResume(error -> respondToRoutingFailure(exchange, error));
     }
 
     private Mono<ShardRoutingDecisionContract> resolve(String tenantId) {
@@ -126,6 +131,30 @@ public final class GatewayShardRoutingFilter implements GlobalFilter, Ordered {
                         payload,
                         tenantId))
                 .timeout(timeout);
+    }
+
+    private Mono<Void> respondToRoutingFailure(
+            ServerWebExchange exchange,
+            Throwable error) {
+        HttpStatus status;
+        if (error instanceof TimeoutException) {
+            status = HttpStatus.GATEWAY_TIMEOUT;
+        } else if (error instanceof WebClientRequestException) {
+            status = HttpStatus.SERVICE_UNAVAILABLE;
+        } else if (error instanceof WebClientResponseException response) {
+            status = response.getStatusCode().value() == HttpStatus.NOT_FOUND.value()
+                    ? HttpStatus.NOT_FOUND
+                    : response.getStatusCode().is5xxServerError()
+                            ? HttpStatus.SERVICE_UNAVAILABLE
+                            : HttpStatus.BAD_GATEWAY;
+        } else if (error instanceof IllegalArgumentException
+                || error instanceof DecodingException) {
+            status = HttpStatus.BAD_GATEWAY;
+        } else {
+            return Mono.error(error);
+        }
+        exchange.getResponse().setStatusCode(status);
+        return exchange.getResponse().setComplete();
     }
 
     private static final String TENANT_ID_FIELD = "tenantId";
