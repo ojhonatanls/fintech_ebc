@@ -387,13 +387,18 @@ class ManualReviewQueue:
             f"PIX_MED_SOURCE_{source_digest[:16]}",
             f"PIX_MED_INPUT_{input_digest[:16]}",
         ]
+        alert_types = ["PIX_MED_RECONCILIATION"]
+        if expected_count is not None and expected_count != observed_count:
+            alert_types.append("PIX_MED_COUNT_MISMATCH")
+        if variance != 0:
+            alert_types.append("PIX_MED_VOLUME_MISMATCH")
         assessment = RiskAssessment(
             f"pix-med-refund:{submission_id}",
             FinalDecision.REVIEW,
             550,
             DecisionReason.FRAUD_REVIEW,
             tuple(factors),
-            ("PIX_MED_RECONCILIATION",),
+            tuple(alert_types),
         )
         return self.enqueue(assessment)
 
