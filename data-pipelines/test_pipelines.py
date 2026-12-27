@@ -106,6 +106,103 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
         self.assertEqual(Decimal("100.00"), report.settled_volume)
         self.assertEqual(["PIX", "TED"], [item.rail for item in report.rails])
 
+    def test_card_settlement_replay_preserves_cent_balance_and_risk_provenance(self):
+        risk_digest = "c" * 64
+        event = self._card_settlement_batch([
+            {
+                "transaction_id": "52",
+                "rail": "CARD",
+                "amount": "0.01",
+                "settled_at": "2026-12-04T23:59",
+                "legacyPayloadField": None,
+            },
+            {
+                "transaction_id": "51",
+                "rail": "CARD",
+                "amount": "0.01",
+                "settled_at": "2026-12-04T23:58",
+                "risk_assessment_digest": risk_digest,
+            },
+        ])
+        generated_at = datetime(2026, 12, 5, 0, 0, tzinfo=timezone.utc)
+
+        report = BacenRegulatoryETL().build_report_from_settlement_events(
+            "12345678",
+            date(2026, 12, 4),
+            [event, event],
+            generated_at,
+        )
+        once = BacenRegulatoryETL().build_report_from_settlement_events(
+            "12345678",
+            date(2026, 12, 4),
+            [event],
+            generated_at,
+        )
+
+        self.assertEqual(2, report.total_count)
+        self.assertEqual(2, report.settled_count)
+        self.assertEqual(Decimal("0.02"), report.settled_volume)
+        self.assertEqual("CARD", report.rails[0].rail)
+        self.assertEqual(2, report.rails[0].transaction_count)
+        self.assertEqual(1, report.risk_assessment_count)
+        self.assertEqual(
+            hashlib.sha256(f"51|{risk_digest}".encode("utf-8")).hexdigest(),
+            report.risk_assessment_digest,
+        )
+        self.assertEqual(once.source_digest, report.source_digest)
+        self.assertEqual(once.as_dict()["reportDigest"], report.as_dict()["reportDigest"])
+        self.assertIn("risk_assessment_count", report.to_csv())
+
+    def test_card_settlement_replay_with_changed_amount_is_not_silently_merged(self):
+        first = self._card_settlement_batch([{
+            "transaction_id": "61",
+            "rail": "CARD",
+            "amount": "1.00",
+            "settled_at": "2026-12-04T10:00",
+        }])
+        changed = self._card_settlement_batch([{
+            "transaction_id": "61",
+            "rail": "CARD",
+            "amount": "1.01",
+            "settled_at": "2026-12-04T10:00",
+        }])
+
+        with self.assertRaisesRegex(ValueError, "changes a replayed transaction"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [first, changed],
+            )
+
+    def test_rejects_card_risk_digest_with_invalid_format_or_changed_signature(self):
+        transaction = {
+            "transaction_id": "71",
+            "rail": "CARD",
+            "amount": "0.01",
+            "settled_at": "2026-12-04T10:00",
+            "risk_assessment_digest": "not-a-digest",
+        }
+        invalid_format = self._card_settlement_batch([transaction])
+
+        with self.assertRaisesRegex(ValueError, "invalid risk digest"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [invalid_format],
+            )
+
+        signed = self._card_settlement_batch([{
+            **transaction,
+            "risk_assessment_digest": "d" * 64,
+        }])
+        signed["transactions"][0]["risk_assessment_digest"] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "source digest validation"):
+            BacenRegulatoryETL().build_report_from_settlement_events(
+                "12345678",
+                date(2026, 12, 4),
+                [signed],
+            )
+
     def test_rejects_tampered_java_settlement_event(self):
         event = {
             "schemaVersion": "1.0",
@@ -325,6 +422,55 @@ class BacenRegulatoryEtlTest(unittest.TestCase):
 
         self.assertEqual(1, report.total_count)
         self.assertEqual(Decimal("10.00"), report.settled_volume)
+
+    def _card_settlement_batch(self, transactions):
+        canonical_rows = []
+        totals = {}
+        for transaction in transactions:
+            canonical = (
+                f"{transaction['transaction_id']}|{transaction['rail']}|"
+                f"{transaction['amount']}|{transaction['settled_at']}"
+            )
+            risk_digest = transaction.get("risk_assessment_digest")
+            if risk_digest is not None:
+                canonical += f"|risk:{risk_digest}"
+            canonical_rows.append((int(transaction["transaction_id"]), canonical))
+            count, volume = totals.get(
+                transaction["rail"], (0, Decimal("0.00"))
+            )
+            totals[transaction["rail"]] = (
+                count + 1,
+                volume + Decimal(transaction["amount"]),
+            )
+        canonical_batch = "\n".join(
+            row for _, row in sorted(canonical_rows, key=lambda value: value[0])
+        )
+        return {
+            "schemaVersion": "1.0",
+            "eventType": "LEDGER_SETTLEMENT_BATCH_V1",
+            "batch_id": "EBC-CARD-20261204",
+            "reference_date": "2026-12-04",
+            "transactionCount": len(transactions),
+            "settledVolume": format(
+                sum(
+                    (Decimal(item["amount"]) for item in transactions),
+                    Decimal("0.00"),
+                ),
+                ".2f",
+            ),
+            "sourceDigest": hashlib.sha256(
+                canonical_batch.encode("utf-8")
+            ).hexdigest(),
+            "rails": [
+                {
+                    "rail": rail,
+                    "transactionCount": values[0],
+                    "settledVolume": format(values[1], ".2f"),
+                }
+                for rail, values in sorted(totals.items())
+            ],
+            "transactions": transactions,
+        }
 
 
 if __name__ == "__main__":
