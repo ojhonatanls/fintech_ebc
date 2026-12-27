@@ -10,7 +10,9 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -19,6 +21,8 @@ public class MobileFeedService {
     private static final String BEARER_PREFIX = "Bearer ";
     private static final int TRANSACOES_NO_FEED = 10;
     private static final int DEVOLUCOES_NO_FEED = 20;
+    private static final int DEVOLUCOES_POR_TRANSACAO = 20;
+    private static final int DEVOLUCOES_POR_PAGINA = 10;
 
     private final RestClient coreClient;
 
@@ -87,7 +91,8 @@ public class MobileFeedService {
                                 item.transacao().descricao(),
                                 item.transacao().criadoEm()))
                         .toList();
-        List<MobileFeedResponse.PixDevolucaoResumo> devolucoes = new ArrayList<>();
+        Map<String, MobileFeedResponse.PixDevolucaoResumo> devolucoesPorId =
+                new LinkedHashMap<>();
         for (TransacaoFeedCandidate item : maisRecentes) {
             TransacaoApiResponse transacao = item.transacao();
             if (!"PIX".equals(transacao.tipo())
@@ -97,43 +102,33 @@ public class MobileFeedService {
                     || transacao.nossoNumero().isBlank()) {
                 continue;
             }
-            PixDevolucaoHistorico historico = coreClient.get()
-                    .uri("/pix/devolucoes/{originalEndToEndId}?pagina=0&tamanhoPagina=10",
-                            transacao.nossoNumero())
-                    .header("Authorization", bearerToken)
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {
-                    });
-            if (historico == null) {
-                throw new IllegalStateException(
-                        "Core retornou histórico de devolução sem conteúdo");
-            }
-            if (historico.transacaoOriginalId() == null
-                    || historico.transacaoOriginalId() <= 0) {
-                throw new IllegalStateException(
-                        "Core retornou a transação original da devolução inválida");
-            }
-            if (historico.devolucoes() == null) {
-                continue;
-            }
-            for (CorePixDevolucao devolucao : historico.devolucoes()) {
-                if (devolucao == null) {
-                    continue;
+            for (CorePixDevolucao devolucao : carregarHistoricoDevolucoes(
+                    bearerToken,
+                    transacao.nossoNumero(),
+                    transacao.id())) {
+                MobileFeedResponse.PixDevolucaoResumo resumo =
+                        new MobileFeedResponse.PixDevolucaoResumo(
+                                devolucao.refundId(),
+                                transacao.id(),
+                                devolucao.transacaoDevolucaoId(),
+                                devolucao.valor().setScale(2, RoundingMode.UNNECESSARY),
+                                devolucao.status(),
+                                devolucao.criadaEm());
+                MobileFeedResponse.PixDevolucaoResumo existente =
+                        devolucoesPorId.putIfAbsent(devolucao.refundId(), resumo);
+                if (existente != null && !existente.equals(resumo)) {
+                    throw new IllegalStateException(
+                            "PIX_REC_204 refundId repetido com conteúdo divergente");
                 }
-                validarDevolucao(devolucao);
-                devolucoes.add(new MobileFeedResponse.PixDevolucaoResumo(
-                        devolucao.refundId(),
-                        historico.transacaoOriginalId(),
-                        devolucao.transacaoDevolucaoId(),
-                        devolucao.valor().setScale(2, RoundingMode.UNNECESSARY),
-                        devolucao.status(),
-                        devolucao.criadaEm()));
             }
         }
         List<MobileFeedResponse.PixDevolucaoResumo> devolucoesRecentes =
-                devolucoes.stream()
+                devolucoesPorId.values().stream()
                         .sorted(Comparator.comparing(
-                                MobileFeedResponse.PixDevolucaoResumo::criadaEm).reversed())
+                                        MobileFeedResponse.PixDevolucaoResumo::criadaEm)
+                                .reversed()
+                                .thenComparing(
+                                        MobileFeedResponse.PixDevolucaoResumo::refundId))
                         .limit(DEVOLUCOES_NO_FEED)
                         .toList();
         return new MobileFeedResponse(
@@ -142,6 +137,124 @@ public class MobileFeedService {
                 contas,
                 resumoTransacoes,
                 devolucoesRecentes);
+    }
+
+    private List<CorePixDevolucao> carregarHistoricoDevolucoes(
+            String bearerToken,
+            String originalEndToEndId,
+            Long transacaoOriginalId) {
+        Map<String, CorePixDevolucao> porRefundId = new LinkedHashMap<>();
+        int pagina = 0;
+        boolean consultarProxima = true;
+        while (consultarProxima && pagina < DEVOLUCOES_POR_TRANSACAO
+                / DEVOLUCOES_POR_PAGINA
+                && porRefundId.size() < DEVOLUCOES_POR_TRANSACAO) {
+            PixDevolucaoHistorico historico = coreClient.get()
+                    .uri("/pix/devolucoes/{originalEndToEndId}?pagina={pagina}"
+                                    + "&tamanhoPagina={tamanhoPagina}",
+                            originalEndToEndId,
+                            pagina,
+                            DEVOLUCOES_POR_PAGINA)
+                    .header("Authorization", bearerToken)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {
+                    });
+            if (historico == null) {
+                throw new IllegalStateException(
+                        "Core retornou histórico de devolução sem conteúdo");
+            }
+            if (!Objects.equals(historico.transacaoOriginalId(), transacaoOriginalId)
+                    || transacaoOriginalId == null
+                    || transacaoOriginalId <= 0) {
+                throw new IllegalStateException(
+                        "Core retornou a transação original da devolução inválida");
+            }
+            if (historico.originalEndToEndId() != null
+                    && !originalEndToEndId.equals(historico.originalEndToEndId())) {
+                throw new IllegalStateException(
+                        "PIX_REC_212 histórico vinculado a outra transação");
+            }
+            validarResumoHistorico(historico);
+            if (historico.pagina() != null && historico.pagina() != pagina) {
+                throw new IllegalStateException("PIX_REC_205 página de devolução divergente");
+            }
+            if (historico.tamanhoPagina() != null
+                    && historico.tamanhoPagina() != DEVOLUCOES_POR_PAGINA) {
+                throw new IllegalStateException("PIX_REC_206 tamanho de página divergente");
+            }
+            if (historico.totalSolicitacoes() != null
+                    && (historico.totalSolicitacoes() < 0
+                    || historico.totalSolicitacoes() < historico.devolucoes().size())) {
+                throw new IllegalStateException("PIX_REC_207 total de devoluções inválido");
+            }
+            if (historico.devolucoes().size() > DEVOLUCOES_POR_PAGINA) {
+                throw new IllegalStateException("PIX_REC_208 página excedeu o limite");
+            }
+            if (historico.totalSolicitacoes() != null
+                    && historico.totalSolicitacoes()
+                    > (long) pagina * DEVOLUCOES_POR_PAGINA
+                    && historico.devolucoes().isEmpty()) {
+                throw new IllegalStateException(
+                        "PIX_REC_213 página de devoluções incompleta");
+            }
+            for (CorePixDevolucao devolucao : historico.devolucoes()) {
+                if (devolucao == null) {
+                    continue;
+                }
+                validarDevolucao(devolucao);
+                CorePixDevolucao existente =
+                        porRefundId.putIfAbsent(devolucao.refundId(), devolucao);
+                if (existente != null && !existente.equals(devolucao)) {
+                    throw new IllegalStateException(
+                            "PIX_REC_204 refundId repetido com conteúdo divergente");
+                }
+            }
+            if (historico.devolucoes().isEmpty()) {
+                consultarProxima = false;
+            } else if (historico.totalSolicitacoes() != null) {
+                consultarProxima = (long) (pagina + 1) * DEVOLUCOES_POR_PAGINA
+                        < historico.totalSolicitacoes();
+            } else {
+                consultarProxima =
+                        historico.devolucoes().size() == DEVOLUCOES_POR_PAGINA;
+            }
+            pagina++;
+        }
+        return List.copyOf(porRefundId.values());
+    }
+
+    private void validarResumoHistorico(PixDevolucaoHistorico historico) {
+        validarValorHistorico(historico.valorOriginal(), false);
+        validarValorHistorico(historico.valorDevolvido(), false);
+        validarValorHistorico(historico.saldoDevolvivel(), true);
+        if (historico.valorOriginal() != null
+                && historico.valorOriginal().signum() <= 0) {
+            throw new IllegalStateException(
+                    "PIX_REC_211 valor original de devolução inválido");
+        }
+        if (historico.valorOriginal() == null
+                || historico.valorDevolvido() == null
+                || historico.saldoDevolvivel() == null) {
+            return;
+        }
+        BigDecimal saldoCalculado =
+                historico.valorOriginal().subtract(historico.valorDevolvido());
+        if (saldoCalculado.compareTo(historico.saldoDevolvivel()) != 0
+                || (historico.excedeValorOriginal() != null
+                && historico.excedeValorOriginal() != (saldoCalculado.signum() < 0))) {
+            throw new IllegalStateException(
+                    "PIX_REC_209 resumo de devolução não conserva o valor original");
+        }
+    }
+
+    private void validarValorHistorico(BigDecimal valor, boolean permiteNegativo) {
+        if (valor != null
+                && ((valor.signum() < 0 && !permiteNegativo)
+                || valor.stripTrailingZeros().scale() > 2
+                || valor.precision() > 18)) {
+            throw new IllegalStateException(
+                    "PIX_REC_210 total histórico fora da precisão monetária");
+        }
     }
 
     private String validarAuthorization(String authorization) {
@@ -170,8 +283,16 @@ public class MobileFeedService {
                 || devolucao.valor() == null
                 || devolucao.valor().signum() <= 0
                 || devolucao.valor().stripTrailingZeros().scale() > 2
+                || devolucao.refundId().length() > 100
                 || devolucao.status() == null
                 || devolucao.status().isBlank()
+                || devolucao.status().length() > 32
+                || (devolucao.transacaoDevolucaoId() != null
+                && devolucao.transacaoDevolucaoId() <= 0)
+                || ("CONCLUIDA".equals(devolucao.status())
+                && devolucao.transacaoDevolucaoId() == null)
+                || ("PROCESSANDO".equals(devolucao.status())
+                && devolucao.transacaoDevolucaoId() != null)
                 || devolucao.criadaEm() == null) {
             throw new IllegalStateException(
                     "Core retornou um histórico de devolução inconsistente");
@@ -209,17 +330,21 @@ public class MobileFeedService {
             BigDecimal valorOriginal,
             BigDecimal valorDevolvido,
             BigDecimal saldoDevolvivel,
-            boolean excedeValorOriginal,
-            long totalSolicitacoes,
-            int pagina,
-            int tamanhoPagina,
+            Boolean excedeValorOriginal,
+            Long totalSolicitacoes,
+            Integer pagina,
+            Integer tamanhoPagina,
             List<CorePixDevolucao> devolucoes) {
+        private PixDevolucaoHistorico {
+            devolucoes = devolucoes == null
+                    ? List.of()
+                    : java.util.Collections.unmodifiableList(new ArrayList<>(devolucoes));
+        }
     }
 
     private record CorePixDevolucao(
             String refundId,
             BigDecimal valor,
-            String motivo,
             String status,
             java.time.LocalDateTime criadaEm,
             Long transacaoDevolucaoId,
