@@ -340,6 +340,9 @@ function Extrato() {
                       <td>
                         <span className="tipo-transacao">{item.tipo || "Transacao"}</span>
                         <span className="descricao-transacao">{item.descricao || "Movimentacao bancaria"}</span>
+                        {typeof item.status === "string" && item.status.trim() !== "" && (
+                          <span className="status-conta">{item.status}</span>
+                        )}
                       </td>
                       <td>{formatarData(item.criadaEm)}</td>
                       <td>{contas.find((conta) => conta.contaId === item.contaId)?.numero ?? "—"}</td>
