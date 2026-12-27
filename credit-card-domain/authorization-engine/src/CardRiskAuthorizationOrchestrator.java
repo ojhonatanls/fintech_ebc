@@ -17,12 +17,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class CardRiskAuthorizationOrchestrator {
 
     private static final int MAXIMUM_RISK_SCORE = 1000;
     private static final int REVIEW_SCORE_THRESHOLD = 300;
     private static final String SCHEMA_VERSION = "1.0";
+    private static final Pattern ASSESSMENT_DIGEST_PATTERN =
+            Pattern.compile("[0-9a-f]{64}");
     private static final Map<AuthorizationStage, EnumSet<AuthorizationStage>>
             ALLOWED_TRANSITIONS = transitions();
 
@@ -54,7 +57,7 @@ public final class CardRiskAuthorizationOrchestrator {
             RiskAssessmentContract riskAssessment) {
         validateRequest(request);
         RiskAssessmentContract assessment = validateAssessment(
-                request.transactionId(), riskAssessment);
+                request, riskAssessment);
         AuthorizationTrace trace = new AuthorizationTrace(clock);
         trace.move(AuthorizationStage.CONTRACT_VALIDATED, "CONTRATO_VALIDADO");
 
@@ -159,7 +162,8 @@ public final class CardRiskAuthorizationOrchestrator {
                 assessment.reason(),
                 assessment.factors(),
                 assessment.alertTypes(),
-                trace.transitions());
+                trace.transitions(),
+                assessment.assessmentDigest());
     }
 
     private void validateRequest(RiskAuthorizationRequest request) {
@@ -173,17 +177,22 @@ public final class CardRiskAuthorizationOrchestrator {
     }
 
     private RiskAssessmentContract validateAssessment(
-            String expectedTransactionId,
+            RiskAuthorizationRequest request,
             RiskAssessmentContract assessment) {
         Objects.requireNonNull(
                 assessment,
                 "A avaliação de risco deve ser informada.");
-        String normalizedExpected = expectedTransactionId.trim();
+        String normalizedExpected = request.transactionId().trim();
         String normalizedActual = requiredText(
                 assessment.transactionId(), "transactionId");
         if (!normalizedExpected.equals(normalizedActual)) {
             throw new IllegalArgumentException(
                     "A avaliação de risco pertence a outra transação.");
+        }
+        if (assessment.assessmentAmount() != null
+                && assessment.assessmentAmount().compareTo(request.amount()) != 0) {
+            throw new IllegalArgumentException(
+                    "O valor da avaliação de risco diverge da autorização.");
         }
         if (assessment.score() < 0 || assessment.score() > MAXIMUM_RISK_SCORE) {
             throw new IllegalArgumentException(
@@ -354,7 +363,50 @@ public final class CardRiskAuthorizationOrchestrator {
             String reason,
             List<String> factors,
             List<String> alertTypes,
-            boolean requiresManualReview) {
+            boolean requiresManualReview,
+            String assessmentDigest,
+            BigDecimal assessmentAmount) {
+
+        public RiskAssessmentContract(
+                String transactionId,
+                RiskDecision decision,
+                int score,
+                String reason,
+                List<String> factors,
+                List<String> alertTypes,
+                boolean requiresManualReview) {
+            this(
+                    transactionId,
+                    decision,
+                    score,
+                    reason,
+                    factors,
+                    alertTypes,
+                    requiresManualReview,
+                    null,
+                    null);
+        }
+
+        public RiskAssessmentContract(
+                String transactionId,
+                RiskDecision decision,
+                int score,
+                String reason,
+                List<String> factors,
+                List<String> alertTypes,
+                boolean requiresManualReview,
+                String assessmentDigest) {
+            this(
+                    transactionId,
+                    decision,
+                    score,
+                    reason,
+                    factors,
+                    alertTypes,
+                    requiresManualReview,
+                    assessmentDigest,
+                    null);
+        }
 
         public RiskAssessmentContract {
             if (transactionId == null || transactionId.isBlank()) {
@@ -368,6 +420,17 @@ public final class CardRiskAuthorizationOrchestrator {
             }
             factors = immutableTextList(factors, "factors");
             alertTypes = immutableTextList(alertTypes, "alertTypes");
+            if (assessmentDigest != null
+                    && !ASSESSMENT_DIGEST_PATTERN.matcher(assessmentDigest).matches()) {
+                throw new IllegalArgumentException(
+                        "assessmentDigest deve conter 64 caracteres hexadecimais.");
+            }
+            if (assessmentAmount != null
+                    && (assessmentAmount.signum() <= 0
+                    || assessmentAmount.stripTrailingZeros().scale() > 2)) {
+                throw new IllegalArgumentException(
+                        "assessmentAmount deve ser positivo e conter centavos.");
+            }
         }
 
         public static RiskAssessmentContract fromMap(
@@ -390,7 +453,9 @@ public final class CardRiskAuthorizationOrchestrator {
                     requiredPayloadTextList(payload, "factors"),
                     requiredPayloadTextList(payload, "alertTypes"),
                     requiredPayloadBoolean(
-                            payload, "requiresManualReview"));
+                            payload, "requiresManualReview"),
+                    optionalPayloadDigest(payload, "assessmentDigest"),
+                    optionalPayloadAmount(payload, "assessmentAmount"));
         }
 
         public Map<String, Object> asMap() {
@@ -402,7 +467,48 @@ public final class CardRiskAuthorizationOrchestrator {
             result.put("factors", factors);
             result.put("alertTypes", alertTypes);
             result.put("requiresManualReview", requiresManualReview);
+            if (assessmentDigest != null) {
+                result.put("assessmentDigest", assessmentDigest);
+            }
+            if (assessmentAmount != null) {
+                result.put("assessmentAmount", assessmentAmount.toPlainString());
+            }
             return Collections.unmodifiableMap(result);
+        }
+
+        private static BigDecimal optionalPayloadAmount(
+                Map<String, ?> payload,
+                String field) {
+            Object value = payload.get(field);
+            if (value == null) {
+                return null;
+            }
+            if (!(value instanceof String) && !(value instanceof Number)) {
+                throw new IllegalArgumentException(
+                        field + " deve ser um valor monetário.");
+            }
+            try {
+                return new BigDecimal(value.toString());
+            } catch (NumberFormatException exception) {
+                throw new IllegalArgumentException(
+                        field + " deve ser um valor monetário.",
+                        exception);
+            }
+        }
+
+        private static String optionalPayloadDigest(
+                Map<String, ?> payload,
+                String field) {
+            Object value = payload.get(field);
+            if (value == null) {
+                return null;
+            }
+            if (!(value instanceof String digest)
+                    || !ASSESSMENT_DIGEST_PATTERN.matcher(digest).matches()) {
+                throw new IllegalArgumentException(
+                        field + " deve conter 64 caracteres hexadecimais.");
+            }
+            return digest;
         }
 
         private static String requiredPayloadText(
@@ -524,7 +630,33 @@ public final class CardRiskAuthorizationOrchestrator {
             String riskReason,
             List<String> riskFactors,
             List<String> alertTypes,
-            List<AuthorizationTransition> transitions) {
+            List<AuthorizationTransition> transitions,
+            String riskAssessmentDigest) {
+
+        public AuthorizationResult(
+                String transactionId,
+                AuthorizationOutcome outcome,
+                String reason,
+                String authorizationCode,
+                BigDecimal riskScore,
+                RiskDecision riskDecision,
+                String riskReason,
+                List<String> riskFactors,
+                List<String> alertTypes,
+                List<AuthorizationTransition> transitions) {
+            this(
+                    transactionId,
+                    outcome,
+                    reason,
+                    authorizationCode,
+                    riskScore,
+                    riskDecision,
+                    riskReason,
+                    riskFactors,
+                    alertTypes,
+                    transitions,
+                    null);
+        }
 
         public AuthorizationResult {
             Objects.requireNonNull(transactionId, "transactionId");
@@ -536,6 +668,11 @@ public final class CardRiskAuthorizationOrchestrator {
             riskFactors = List.copyOf(riskFactors);
             alertTypes = List.copyOf(alertTypes);
             transitions = List.copyOf(transitions);
+            if (riskAssessmentDigest != null
+                    && !ASSESSMENT_DIGEST_PATTERN.matcher(riskAssessmentDigest).matches()) {
+                throw new IllegalArgumentException(
+                        "riskAssessmentDigest deve conter 64 caracteres hexadecimais.");
+            }
             if (transitions.isEmpty()) {
                 throw new IllegalArgumentException(
                         "A autorização deve registrar ao menos uma transição.");
@@ -565,6 +702,9 @@ public final class CardRiskAuthorizationOrchestrator {
             result.put("riskReason", riskReason);
             result.put("riskFactors", riskFactors);
             result.put("alertTypes", alertTypes);
+            if (riskAssessmentDigest != null) {
+                result.put("riskAssessmentDigest", riskAssessmentDigest);
+            }
             result.put(
                     "transitions",
                     transitions.stream()
