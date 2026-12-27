@@ -358,6 +358,7 @@ resource "aws_iam_role_policy" "session_worker_dynamodb" {
     Statement = [{
       Effect = "Allow"
       Action = [
+        "dynamodb:DescribeTable",
         "dynamodb:GetItem",
         "dynamodb:PutItem"
       ]
