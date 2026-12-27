@@ -134,6 +134,36 @@ class LedgerSettlementReconciliationServiceTest {
     }
 
     @Test
+    void reconcilesCardCentAndReturnsItsPersistedRiskEvidence() throws Exception {
+        String riskDigest = "9".repeat(64);
+        LedgerSettlementBatchItem card = item(
+                51L, "CARD", "0.01", REFERENCE_DATE.atTime(23, 59));
+        card.setRiskAssessmentDigest(riskDigest);
+        List<LedgerSettlementBatchItem> items = List.of(card);
+        LedgerSettlementBatch batch = batch(items);
+        SettlementReconciliationRequest request = new SettlementReconciliationRequest(
+                UUID.randomUUID(),
+                List.of(bankEntry(51L, "CARD", "0.01")));
+        prepare(batch, items, request);
+
+        SettlementReconciliationResponse report =
+                service.reconcile(BATCH_ID, request, signature("POST", request));
+
+        assertTrue(report.reconciled());
+        assertEquals(new BigDecimal("0.01"), report.matchedVolume());
+        assertEquals(riskDigest, report.lines().get(0).riskAssessmentDigest());
+        assertEquals(riskDigest, savedLines.get().get(0).getRiskAssessmentDigest());
+        assertEquals(
+                riskDigest,
+                objectMapper.readTree(publishedPayload.get())
+                        .path("reconciliation")
+                        .path("lines")
+                        .get(0)
+                        .path("riskAssessmentDigest")
+                        .asText());
+    }
+
+    @Test
     void persistsOneCentMedReconciliationAndPublishesItsOutboxEvent() {
         UUID submissionId = UUID.randomUUID();
         PixMedRefundReconciliationRequest request = medRequest(
@@ -356,6 +386,27 @@ class LedgerSettlementReconciliationServiceTest {
                 eq(LedgerSettlementEventPublisher.RECONCILIATION_EVENT_TYPE),
                 eq(batch.getId()),
                 anyString());
+    }
+
+    @Test
+    void refusesReplayWhenPersistedSubmissionReferencesAnotherBatchFingerprint() {
+        List<LedgerSettlementBatchItem> items = expectedItems();
+        LedgerSettlementBatch batch = batch(items);
+        SettlementReconciliationRequest request = new SettlementReconciliationRequest(
+                UUID.randomUUID(),
+                List.of(
+                        bankEntry(41L, "PIX", "12.50"),
+                        bankEntry(42L, "TED", "7.25")));
+        prepare(batch, items, request);
+        service.reconcile(BATCH_ID, request, signature("POST", request));
+        savedReconciliation.get().setSourceDigest("f".repeat(64));
+        when(reconciliationRepository.findByBatchIdAndSubmissionId(
+                batch.getId(), request.submissionId()))
+                .thenReturn(Optional.of(savedReconciliation.get()));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.reconcile(BATCH_ID, request, signature("POST", request)));
     }
 
     @Test
@@ -635,7 +686,10 @@ class LedgerSettlementReconciliationServiceTest {
                 .map(item -> item.getTransacaoId()
                         + "|" + item.getRail()
                         + "|" + item.getAmount().toPlainString()
-                        + "|" + item.getSettledAt())
+                        + "|" + item.getSettledAt()
+                        + (item.getRiskAssessmentDigest() == null
+                                ? ""
+                                : "|risk:" + item.getRiskAssessmentDigest()))
                 .reduce((first, second) -> first + "\n" + second)
                 .orElse("");
         try {
