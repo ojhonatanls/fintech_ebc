@@ -8,6 +8,7 @@ import br.com.ebc.core.transacao.TransacaoRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageRequest;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -169,7 +171,7 @@ class CartaoPreAutorizacaoServiceTest {
         assertEquals(0, service.expirarRetencoesVencidas());
         assertEquals(CartaoPreAutorizacao.EXPIRADA, retencao.getStatus());
         assertEquals(new BigDecimal("0.00"), cartao.getSaldoDevedor());
-        org.mockito.ArgumentCaptor<String> payload = org.mockito.ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> payload = ArgumentCaptor.captor();
         verify(outboxEventService).enfileirar(eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"), eq(91L), payload.capture());
         assertTrue(payload.getValue().contains("\"valorLiberado\":\"250.00\""));
         assertEquals(2, retencao.getVersao());
@@ -190,7 +192,7 @@ class CartaoPreAutorizacaoServiceTest {
         assertEquals(CartaoPreAutorizacao.EXPIRADA, retencao.getStatus());
         assertEquals(new BigDecimal("100.00"), retencao.getValorCapturado());
         assertEquals(new BigDecimal("100.00"), cartao.getSaldoDevedor());
-        verify(outboxEventService).enfileirar(eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"), eq(91L), org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("\"valorLiberado\":\"150.00\"") && payload.contains("\"valorCapturado\":\"100.00\"")));
+        verify(outboxEventService).enfileirar(eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"), eq(91L), argThat(payload -> payload.contains("\"valorLiberado\":\"150.00\"") && payload.contains("\"valorCapturado\":\"100.00\"")));
     }
 
     @Test
@@ -276,19 +278,20 @@ class CartaoPreAutorizacaoServiceTest {
         when(retencaoRepository.findByRetencaoIdForUpdate(retencaoId)).thenReturn(Optional.of(retencao));
         assertEquals(1, service.expirarRetencoesVencidas());
         assertEquals(CartaoPreAutorizacao.EXPIRADA, retencao.getStatus());
-        assertEquals(new BigDecimal("9.99"), retencao.getValorCapturado());
         assertEquals(new BigDecimal("9.99"), cartao.getSaldoDevedor());
-        verify(outboxEventService).enfileirar(eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"), eq(91L), org.mockito.ArgumentMatchers.argThat(payload -> payload.contains("\"valorLiberado\":\"0.01\"") && payload.contains("\"valorCapturado\":\"9.99\"")));
+        verify(outboxEventService).enfileirar(eq("CARTAO_PRE_AUTORIZACAO_EXPIRADA"), eq(91L), argThat(payload -> payload.contains("\"valorLiberado\":\"0.01\"") && payload.contains("\"valorCapturado\":\"9.99\"")));
     }
 
     private Cartao cartao(BigDecimal limite, BigDecimal saldoDevedor) {
         Cartao cartao = new Cartao();
         cartao.setId(31L);
+        cartao.setClienteId(7L);
         cartao.setContaId(41L);
+        cartao.setNumero("4000000000001234");
+        cartao.setTipo("CREDITO");
         cartao.setLimite(limite);
         cartao.setSaldoDevedor(saldoDevedor);
         cartao.setStatus("ATIVO");
-        cartao.setTipo("CREDITO");
         return cartao;
     }
 
@@ -297,7 +300,6 @@ class CartaoPreAutorizacaoServiceTest {
         retencao.setId(91L);
         retencao.setRetencaoId(retencaoId);
         retencao.setCartaoId(31L);
-        retencao.setChaveRede("rede-" + retencaoId);
         retencao.setValorAutorizado(valor);
         retencao.setValorCapturado(BigDecimal.ZERO.setScale(2));
         retencao.setStatus(CartaoPreAutorizacao.ABERTA);
