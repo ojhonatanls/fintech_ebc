@@ -172,7 +172,7 @@ class LedgerSettlementReconciliationServiceTest {
         PixMedRefundReconciliationRequest request = medRequest(submissionId, 1, 1, "0.01", "0.01", "a".repeat(64));
         OutboxEvent outboxEvent = new OutboxEvent();
         outboxEvent.setId(UUID.randomUUID());
-        doReturn(List.of()).when(jdbcTemplate).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of()).when(jdbcTemplate).query(anyString(), anyRowMapper(), any(Object[].class));
         when(outboxEventService.enfileirar(eq("PIX_MED_REFUND_RECONCILIATION_V1"), any(Long.class), anyString())).thenReturn(outboxEvent);
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
         PixMedRefundReconciliationRequest.Response result = service.reconcilePixMedRefunds(request, medSignature(request));
@@ -193,7 +193,7 @@ class LedgerSettlementReconciliationServiceTest {
         PixMedRefundReconciliationRequest request = medRequest(submissionId, 1, 1, "0.01", "0.01", "e".repeat(64), objectKey, objectDigest);
         OutboxEvent outboxEvent = new OutboxEvent();
         outboxEvent.setId(UUID.randomUUID());
-        doReturn(List.of()).when(jdbcTemplate).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of()).when(jdbcTemplate).query(anyString(), anyRowMapper(), any(Object[].class));
         when(outboxEventService.enfileirar(eq("PIX_MED_REFUND_RECONCILIATION_V1"), any(Long.class), anyString())).thenAnswer(invocation -> { publishedPayload.set(invocation.getArgument(2)); return outboxEvent; });
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenAnswer(invocation -> {
             Object[] parameters = invocation.getArguments();
@@ -223,7 +223,7 @@ class LedgerSettlementReconciliationServiceTest {
                 UUID.randomUUID(), submissionId, request.referenceDate(), null, 1,
                 new BigDecimal("0.01"), new BigDecimal("0.01"), new BigDecimal("0.00"),
                 request.sourceDigest(), request.inputDigest(), "RECONCILED", true);
-        doReturn(List.of(existing)).when(jdbcTemplate).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of(existing)).when(jdbcTemplate).query(anyString(), anyRowMapper(), any(Object[].class));
         PixMedRefundReconciliationRequest.Response result = service.reconcilePixMedRefunds(request, medSignature(request));
         assertEquals(existing, result);
         verify(outboxEventService, never()).enfileirar(eq("PIX_MED_REFUND_RECONCILIATION_V1"), any(Long.class), anyString());
@@ -236,7 +236,7 @@ class LedgerSettlementReconciliationServiceTest {
         PixMedRefundReconciliationRequest request = medRequest(submissionId, 2, 1, "0.02", "0.01", "c".repeat(64));
         OutboxEvent outboxEvent = new OutboxEvent();
         outboxEvent.setId(UUID.randomUUID());
-        doReturn(List.of()).when(jdbcTemplate).query(anyString(), any(RowMapper.class), any(Object[].class));
+        doReturn(List.of()).when(jdbcTemplate).query(anyString(), anyRowMapper(), any(Object[].class));
         when(outboxEventService.enfileirar(eq("PIX_MED_REFUND_RECONCILIATION_V1"), any(Long.class), anyString())).thenReturn(outboxEvent);
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
         PixMedRefundReconciliationRequest.Response result = service.reconcilePixMedRefunds(request, medSignature(request));
@@ -452,6 +452,11 @@ class LedgerSettlementReconciliationServiceTest {
                 .filter(line -> line.transactionId() == transactionId)
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> RowMapper<T> anyRowMapper() {
+        return any(RowMapper.class);
     }
 
     private record NormalizedBankEntry(Long transactionId, String rail, String amount) {
