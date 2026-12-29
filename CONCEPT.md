@@ -44,8 +44,8 @@ Mais do que escrever código novo, um bom engenheiro de software precisa saber *
 
 O conceito de **Synthetic Legacy Engineering (SLE)** e a estrutura pedagógica deste laboratório foram idealizados por **Jhonatan Lucas Santos** (`@ojhonatanls`).
 
-* **Código-fonte:** Distribuído sob os termos da licença **GNU General Public License v2.0 (GPL-2.0)** (consulte `LICENSE`).
-* **Metodologia e Documentação (`CONCEPT.md`):** Licenciados sob **Creative Commons Atribuição 4.0 Internacional (CC BY 4.0)**. Você pode citar, adaptar ou replicar este formato de laboratório em outros projetos ou instituições de ensino, desde que atribua o crédito ao autor original e mantenha o link para este repositório (`https://github.com/ojhonatanls/fintech_ebc`).
+* **Código-fonte, metodologia e artefatos de laboratório:** Distribuídos sob os termos da licença **Synthetic Legacy Engineering License (SLEv1)** (consulte `LICENSE`).
+* **Documentação complementar (`CONCEPT.md`):** Regida pela **SLEv1** no que tange ao escopo de laboratório e pesquisa; referências históricas de atribuição permanecem compatíveis com o registro em `CITATION.cff` e com o link para este repositório (`https://github.com/ojhonatanls/fintech_ebc`), sem permissão de uso em produção comercial, venda ou privatização.
 
 ---
 
