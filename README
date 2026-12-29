@@ -89,7 +89,7 @@ Pesquisador(a) Acadêmico(a)
 
 Analise padrões de crescimento da base, dívida técnica, acoplamento e
 manutenção sob a ótica da Synthetic Legacy Engineering (SLE), observando
-as referências em CONCEPT.md, VAGAS.md, CITATION.cff e LICENSE-CC-BY.
+as referências em CONCEPT.md, VAGAS.md, CITATION.cff e LICENSE (SLEv1).
 
 Assistente de Código com IA
 ---------------------------
@@ -103,10 +103,10 @@ repositório:
 
 Durante a Fase 1 (Dias 1 a 180), este repositório está em fase de construção
 controlada do legado sintético, sem integração de contribuições externas e
-preservando a compatibilidade com a licença GPL-2.0. A partir da Fase 2
-(Dia 181 / 02/06/2027), todo o desenvolvimento e manutenção passam a ser
-estritamente manuais, sendo proibido qualquer código, teste, commit ou
-descrição de Pull Request gerado por LLM.
+sob os termos da licença SLEv1 (proibição de venda/privatização e retorno de
+P&D em até 90 dias úteis). A partir da Fase 2 (Dia 181 / 02/06/2027), todo o
+desenvolvimento e manutenção passam a ser estritamente manuais, sendo proibido
+qualquer código, teste, commit ou descrição de Pull Request gerado por LLM.
 
 
 Comunicação e Suporte
