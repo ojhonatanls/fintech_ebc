@@ -1,218 +1,64 @@
 SYNTHETIC LEGACY ENGINEERING LICENSE (SLEv1)
-Version 1.0 — Laboratory, Open Research & R&D-Restricted Copyleft License
+Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR) — Evolution Bank Corp. (fintech_ebc)
 
-Copyright (C) 2026 Jhonatan Lucas Santos (@ojhonatanls)
-ORCID: https://orcid.org/0009-0001-8416-5384
-Official Repository: https://github.com/ojhonatanls/fintech_ebc
+1. PREAMBLE AND PURPOSE
+This license governs the use, copying, modification, and distribution of the
+Evolution Bank Corp. (fintech_ebc) repository and its associated artifacts under
+the Synthetic Legacy Engineering (SLE) methodology. The core criterion of this
+license is PURPOSE OF USE: laboratory work, study, and research are free;
+derivation into a product triggers the restrictions and obligations below.
 
-                            PREAMBLE
+2. FREE USE (LABORATORY, STUDY, RESEARCH, AND COLLABORATION)
+Free permission, with no R&D return requirement, is granted to:
+- Study, read, inspect, teach, learn from, and reproduce experiments;
+- Run in laboratory, sandbox, classroom, benchmark, or academic/independent
+  research environments;
+- Contribute to the original project (forks, issues, and pull requests),
+  subject to the technical and authorship rules in CONTRIBUTING.md.
 
-Traditional free and open-source software licenses were largely designed to
-guarantee freedom to copy, modify, and redistribute — including in
-commercial scenarios or direct production deployment. By contrast, the
-Synthetic Legacy Engineering (SLE) methodology was created as an instrument
-of scientific inquiry, technical education, and laboratory software
-engineering simulation.
+3. PRODUCT TRIGGER (WHEN SLEv1 RESTRICTIONS ACTIVATE)
+The restrictions and duties in Sections 4 and 5 apply AUTOMATICALLY whenever
+any part of this repository, its architecture, contracts, models, or synthetic
+legacy is used, adapted, or incorporated to build, power, operate, or
+distribute a PRODUCT — including, without limitation:
+- Commercial, paid, licensed, or monetized products (directly or indirectly);
+- Cloud services, SaaS, APIs, or proprietary/closed platforms;
+- Corporate production systems, applications, or external offerings derived
+  from this project, regardless of the size of the person or organization.
 
-An ecosystem designed to simulate synthetic legacy — such as an initial
-180-day artificial-intelligence-assisted construction phase followed by
-manual maintenance — is neither intended to operate directly as production
-financial infrastructure nor to be appropriated by third parties as a
-proprietary asset, commercialized product, or closed service.
+Internal experimental prototyping with no monetization, no external
+distribution, and no tie to a commercial offering remains under Section 2.
 
-For this reason, this License establishes three inseparable pillars:
-  (1) Strict preservation of the public and scientific character of the
-      laboratory;
-  (2) Absolute prohibition on sale, privatization, commercial sublicensing,
-      or offering as a closed service/SaaS; and
-  (3) Research (R&D) reciprocity, requiring that findings, benchmarks,
-      technical decisions, and modifications return to the public ecosystem
-      within defined deadlines, with explicit attribution to the author
-      and source repository.
+4. PROHIBITIONS ON PRODUCT DERIVATIONS
+When the Section 3 trigger is activated, it is prohibited to:
+- Commercialize, sell, sublicense, or privatize the code or derivative works
+  as proprietary/closed software;
+- Conceal the SLE origin or remove authorship and licensing notices;
+- Treat the synthetic legacy from Phase 1 (Days 1 to 180) as a guarantee of
+  banking compliance, security, or readiness for real-world production.
 
-For the protection of the Licensor and the research community, the
-Licensed Material is provided without any warranty, and any breach of
-the terms of this License automatically terminates the rights granted.
+5. R&D RECIPROCITY (90-BUSINESS-DAY WINDOW)
+Any entity or person that triggers Section 3 must publish and return to the
+community/laboratory, within up to 90 (ninety) business days from the start of
+product derivation, an open technical contribution (e.g., lessons-learned
+documentation, non-sensitive fixes, maintenance/legacy metrics, or
+improvements compatible with the research scope), without exposing trade
+secrets, credentials, or third-party personal/regulatory data.
 
-        TERMS AND CONDITIONS OF USE, MODIFICATION, AND RESEARCH
+6. CONTRIBUTION TERMS AND SYNTHETIC CODE
+- Contributions accepted into the repository follow the phase and authorship
+  rules in CONTRIBUTING.md (including the shift to manual operation in Phase 2).
+- Artifacts generated during synthetic construction may contain structural
+  limitations inherent to the experiment.
 
-0. Definitions and Scope of Application
-This License ("SLEv1") applies to any work, module, document, or artifact
-containing a copyright notice indicating its distribution or availability
-under SLEv1.
+7. DISCLAIMER OF WARRANTIES AND LIMITATION OF LIABILITY
+This software and documentation are provided "AS IS", without express or
+implied warranties. Evolution Bank Corp. is a fictitious institution; the
+author is not liable for financial losses, operational failures, or regulatory
+violations arising from misuse.
 
-For the purposes of this License:
-  - "Licensed Material" means the set of laboratory artifacts, including,
-    without limitation: source code, scripts, configurations, database
-    schemas and migrations, architecture, SLE methodology, documentation,
-    benchmarks, evaluation suites, telemetry definitions, research reports,
-    and decision logs.
-  - "Work Based on the Material" means any modification, translation,
-    adaptation, extension, refactoring, compilation, experiment set, or
-    derivative work that incorporates, in whole or in part, elements of
-    the Licensed Material or the SLE methodology.
-  - "Corresponding Source" means the preferred form of the work for
-    inspection, reproduction, and modification, including interface
-    definition files, migrations, build recipes, reproducibility scripts,
-    and technical documentation necessary to run the experiment.
-  - "You" refers to any natural person, laboratory, university, research
-    institution, or legal entity exercising rights under this License.
-
-1. Strict Separation Between Laboratory Research and Derived Product
-SLEv1 governs exclusively research, teaching, auditing, benchmarking, and
-laboratory simulation activities. It does NOT grant a license to deploy
-the Licensed Material itself into production as a banking system,
-commercial platform, or end-user service.
-
-  (a) Research and Laboratory Phase: encompasses controlled use in
-      isolated environments (local, containerized, academic, or internal
-      R&D) to study legacy maintenance, concurrency, reconciliation,
-      observability, data engineering, and system evolution.
-  (b) Independent Derived Product: nothing in this License prevents a
-      person or organization from formulating hypotheses in research and,
-      independently, designing and building its own product in another
-      codebase and architecture. However, the SLE laboratory itself, its
-      derived modules, and its reference implementations may not be used
-      as a production core.
-
-2. Copying, Inspection, and Execution in an R&D Environment
-You may copy, inspect, modify, and execute copies of the Licensed Material
-on any laboratory medium, provided You cumulatively satisfy the following
-conditions:
-  (a) Retain intact all copyright notices, attribution of authorship
-      (including name, repository identifier, and ORCID, where provided),
-      references to SLEv1, and warranty disclaimers;
-  (b) Do not remove, obscure, or alter identification indicating that the
-      artifact belongs to a research laboratory rather than a live service;
-  (c) Keep the environment isolated from commercial operations or third-party
-      billing.
-
-3. Absolute Prohibition on Sale, Privatization, and Closed SaaS
-It is expressly prohibited, in any form or through any intermediary, to:
-  (a) Sell, resell, license for a fee, rent, lease, transfer for
-      consideration, or charge an access fee for the Licensed Material or
-      for Works Based on the Material;
-  (b) Privatize, close the source code, apply contractual or technical
-      restrictions that prevent public inspection, or sublicense the
-      Licensed Material under a proprietary license;
-  (c) Make the Licensed Material or direct modifications thereof available
-      as a hosted service, commercial API, Software as a Service (SaaS),
-      subscription, or closed platform for internal or external clients
-      without full public disclosure under the terms of this License;
-  (d) Require financial consideration for transferring copies beyond any
-      strictly material cost of media where expressly authorized in writing
-      by the Licensor.
-
-4. R&D Laboratory Requirement and Permanent Openness Rule
-Private organizations, academic institutions, or independent groups may
-employ the SLE methodology only within Research and Development
-laboratories (such as Computer Science, Computer Engineering, or Software
-Engineering laboratories, or internal R&D units) applied to the domain
-under investigation.
-
-  (a) Every Work Based on the Material must remain public and accessible
-      under SLEv1 (or under compatible terms that fully preserve the
-      restrictions of this License), with no fee charged for access to the
-      code or methodology.
-  (b) Modified files must carry a clear notice stating that they were
-      changed, the date of modification, and the responsible party or
-      laboratory.
-  (c) Mere aggregation of independent third-party tools in a test
-      environment does not convert those tools into SLE works, provided
-      they do not obscure or replace the obligations of the modified part.
-
-5. Mandatory Return of Research and Decisions (90-Business-Day Deadline)
-Whenever You apply SLEv1 and obtain a useful finding, technical
-improvement, defect pattern, benchmark, architectural change, or
-material engineering decision, You must make the findings, technical
-rationale, and record of decisions public within at most ninety (90)
-business days from the milestone, experiment, or decision.
-
-  (a) Publication may occur directly in the official project repository
-      (via pull request, issue, or referenced documentation) or in a public
-      repository maintained by the institution, laboratory, or author.
-  (b) When published outside the official repository, the publication MUST
-      contain an explicit, working, and verifiable link pointing back to
-      the original repository and to the record of decisions made.
-
-6. Data Integrity and Fictitious Data Rule
-The Licensed Material presupposes the exclusive use of synthetic,
-fictitious, simulated, or anonymized data for research purposes.
-
-  (a) Introducing real personal data, credentials, customer databases, or
-      sensitive records into experiments governed by SLEv1 is prohibited.
-  (b) If You introduce real personal data in breach of this License, You
-      shall bear sole and full civil, administrative, regulatory, and
-      criminal liability — including under Brazil's LGPD (Law No.
-      13.709/2018) or equivalent data protection laws — completely
-      indemnifying and holding harmless the Licensor.
-
-7. Mandatory Attribution and Scientific Citation
-Every paper, thesis (TCC), dissertation, technical report, benchmark,
-talk, repository, or laboratory that uses or cites SLEv1 must explicitly
-attribute credit to Jhonatan Lucas Santos (@ojhonatanls) and to the
-repository https://github.com/ojhonatanls/fintech_ebc, respecting the
-project's citation metadata (such as CITATION.cff).
-
-8. Unsigned Acceptance and Downstream Transfer
-You are not required to sign this License to read it, but no other source
-grants You permission to copy, modify, study as a derivative, or operate
-the Licensed Material in a laboratory. By performing any such act, You
-express full and unconditional acceptance of all terms of SLEv1.
-
-Upon each permitted public release of a Work Based on the Material, the
-recipient automatically receives the rights and obligations of this
-License from the original Licensor. No party may impose additional
-restrictions that reduce the public rights guaranteed by SLEv1.
-
-9. Conflict of Obligations, Patents, and Legal Limitations
-If, by court order, external contractual obligation, patent claim, or
-sectoral rule, conditions are imposed on You that conflict with this
-License, such conditions do not excuse You from complying with SLEv1. If
-it is not possible to satisfy both obligations simultaneously, You may
-neither use nor redistribute the Licensed Material.
-
-Nothing in this License grants an implied license to the Licensor's
-trademarks beyond the identification necessary for attribution and
-legitimate historical reference.
-
-10. Automatic Termination and Effects of Breach
-You may not copy, modify, sublicense, operate, or make available the
-Licensed Material except as expressly authorized by SLEv1. Any attempt
-to the contrary is void and AUTOMATICALLY terminates Your rights under
-this License, without prejudice to judicial and extrajudicial remedies
-available to stop the infringement.
-
-Rights already acquired in good faith by third parties in full compliance
-with this License are not extinguished by another party's breach. The
-provisions on definitions, prohibition on sale/privatization, data
-liability, disclaimer of warranties, and termination survive
-termination.
-
-11. Future Versions and Changes by the Licensor
-The Licensor may publish revised versions of the SLE license in the
-future. Unless expressly stated otherwise in the notice of a specific
-artifact, works remain governed by the version indicated in the
-respective license file.
-
-                        NO WARRANTY
-
-12. BECAUSE IT IS GRANTED FREE OF CHARGE FOR RESEARCH AND LABORATORY
-PURPOSES, THERE IS NO WARRANTY FOR THE LICENSED MATERIAL, TO THE MAXIMUM
-EXTENT PERMITTED BY APPLICABLE LAW. EXCEPT WHEN EXPRESSLY STATED IN
-WRITING, THE LICENSOR PROVIDES THE MATERIAL "AS IS" AND "AS AVAILABLE",
-WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY,
-COMPLETENESS, ABSENCE OF DEFECTS, OR NON-INFRINGEMENT. THE ENTIRE RISK
-AS TO THE QUALITY, SAFETY, AND PERFORMANCE OF THE MATERIAL IS WITH YOU.
-
-13. IN NO EVENT, EXCEPT WHERE REQUIRED BY NON-WAIVABLE LAW, SHALL THE
-LICENSOR OR ANY CONTRIBUTORS BE LIABLE TO YOU OR THIRD PARTIES FOR
-DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, PUNITIVE, OR
-EXEMPLARY DAMAGES — INCLUDING LOST PROFITS, LOSS OF REVENUE, LOSS OF
-DATA, RECONCILIATION FAILURE, FINANCIAL LOSS, OR REGULATORY SANCTIONS —
-ARISING OUT OF THE USE, INABILITY TO USE, MODIFICATIONS, OR IMPROPER
-PRODUCTION DEPLOYMENT OF THE LICENSED MATERIAL, EVEN IF ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGES.
-
-                     END OF TERMS AND CONDITIONS
+8. PRACTICAL LEGAL NOTICE
+This is an experimental laboratory license (not OSI/FSF-approved) and does not
+replace formal legal advice. In jurisdictions where reciprocity or product-
+restriction clauses face legal limits, the maximum scope permitted by law
+applies.
