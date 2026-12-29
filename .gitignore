@@ -51,3 +51,4 @@ Session.vim
 Sessionx.vim
 .nvim.lua
 .nvimlog
+.directory
