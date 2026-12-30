@@ -12,8 +12,8 @@ doi: 10.5281/zenodo.24866437
 date-released: 2026-12-03
 url: "https://github.com/ojhonatanls/fintech_ebc"
 repository-code: "https://github.com/ojhonatanls/fintech_ebc"
-license: SLEv1
-license-url: "https://github.com/ojhonatanls/fintech_ebc/blob/main/LICENSE"
+license: AGPL-3.0-only
+license-url: "https://www.gnu.org/licenses/agpl-3.0.html"
 keywords:
   - synthetic-legacy-engineering
   - software-engineering-laboratory
