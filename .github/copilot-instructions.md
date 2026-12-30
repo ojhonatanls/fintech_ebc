@@ -8,7 +8,8 @@ Este repositório é um laboratório de **Synthetic Legacy Engineering (SLE)** (
 1. **Corte da Fase 1:** se a data atual for **02/06/2027 ou posterior**, **NÃO gere nem altere código**. Avise o encerramento da Fase 1 e a transição para operação manual.
 2. **Integridade do Git:** execute `git branch --show-current` (deve ser `main`), `git status` e `git log --oneline -25`. Nunca altere `git config`, hooks, credenciais, datas (`--date`, `GIT_AUTHOR_DATE`, `GIT_COMMITTER_DATE`) nem use `--force`/`--force-with-lease`.
 3. **Arquivos intocáveis:** não modifique `CONCEPT.md`, `CONTRIBUTING.md`, `README`, `VAGAS.md`, `CITATION.cff`, `LICENSE`, `LICENSE-CC-BY` nem o conteúdo de `.github/`.
-4. **Precedência:** em conflito de estilo ou fluxo com `CONTRIBUTING.md`, estas diretrizes prevalecem. Segurança, integridade financeira e CI permanecem invioláveis.
+4. **Cabeçalho SPDX obrigatório (AGPL-3.0-only):** TODO arquivo criado ou alterado que suporte comentários deve conter obrigatoriamente o cabeçalho SPDX `AGPL-3.0-only` e aviso de copyright (`Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)` / `SPDX-License-Identifier: AGPL-3.0-only`), respeitando a sintaxe da extensão (ex.: `//` em `.java`/`.kt`/`.js`/`.jsx`/`.swift`/`.scala`, `#` em `.py`/`.sh`/`.hcl`, `--` em `.sql`, `/* ... */` em `.css`, preservando *shebang* `#!` na linha 1 em `.py`/`.sh`). Arquivos que já possuam `SPDX-License-Identifier:` nos primeiros 300 bytes não devem ser duplicados. Não é permitido omitir o cabeçalho sob a regra de "0 comentários" da seção 1.4.
+5. **Precedência:** em conflito de estilo ou fluxo com `CONTRIBUTING.md`, estas diretrizes prevalecem. Segurança, integridade financeira e CI permanecem invioláveis.
 
 ---
 
@@ -21,7 +22,7 @@ Execute **1 sprint mensal consolidada** por invocação, com leitura cirúrgica 
    - **≥ 2 domínios** devem ser conectados via persistência relacional (PostgreSQL/Flyway) + DTOs/eventos/outbox existentes (foco 80/20 em `core-banking-domain`, `api-gateway`, conciliação/risco/BFF Python).
 3. **Orçamento de escala e teto de dispersão:** entregue **500–1.000 linhas líquidas/coesos** em 1–2 fluxos ponta a ponta completos (ex.: devolução parcial com ajuste de conciliação e retenção; captura/estorno de pré-autorização com impacto em limite e fatura), limitando a sprint a no máximo **12–18 arquivos tocados** (evitando pulverização superficial). Misture arquivos enxutos com **1 ou 2 arquivos pesados (350–650 linhas)** onde regras fiscais, janelas de horário, exceções de produto e fallbacks se acumularam.
 4. **Assimetria e Anti-LLM (obrigatório):**
-   - **0** comentários explicativos (`//`, `/* */`, `#`), docstrings narrativas, banners visuais ou `TODO`/`FIXME`/stubs em código de produção.
+   - **0** comentários explicativos (`//`, `/* */`, `#`), docstrings narrativas, banners visuais ou `TODO`/`FIXME`/stubs em código de produção — **exceção obrigatória:** o cabeçalho SPDX `AGPL-3.0-only` exigido na Seção 0.4.
    - **Variância estrutural real:** na mesma sprint, inclua pelo menos **1 método > 80 linhas** (estilo procedural/acumulativo) e métodos **< 25 linhas** (serviços/adaptadores enxutos). Não padronize nomes de variáveis, formatos de log, DTOs ou mensagens de erro entre arquivos distintos.
    - **Assimetrias de época e anti-duplicação:** preserve ou introduza fricções plausíveis — campos legados redundantes (`valor_centavos` vs `BigDecimal`), flags com semântica herdada, rotas V1 e V2 coexistindo em paralelo — mas limite conversores/DTOs paralelos aos casos estritamente exigidos por consumidores existentes (zero código morto).
 
@@ -80,7 +81,7 @@ A história do Git deve parecer extraída de um monorepo real:
 ## 6. Autoverificação Pré-Push e Encerramento
 Antes de commitar e ao finalizar a sprint, confira e reporte de forma concisa:
 1. `git diff --stat`: proporção de linhas em arquivos existentes vs. novos (alvo ≥ 70% em existentes) e contagem total de arquivos tocados (alvo 12–18).
-2. Zero comentários/docstrings adicionados em código de produção.
+2. **Conformidade SPDX:** 100% dos arquivos criados ou alterados com suporte a comentários contêm `SPDX-License-Identifier: AGPL-3.0-only` e o copyright esperado (sem duplicação); demais alterações em código de produção não possuem comentários/docstrings narrativas adicionados.
 3. **Evidência de invariantes:** liste o comando/classe de teste exato e o resultado (pass/fail) para partida dobrada, idempotência, borda `0.01` e payload legado; explicite também quais débitos técnicos de concorrência/borda ficaram abertos para a Fase 2 (sem alterar `docs/`).
 4. **Rastreio de divergência com `CONTRIBUTING.md`:** aponte brevemente onde a sprint prevaleceu por diretriz da Fase 1 (ex.: ausência de atualização em `docs/` ou commits fora do padrão `<tipo>: <descrição>`).
 5. Lista dos commits criados (`hash curto` + assunto) e finalize com **"Pronto."**
