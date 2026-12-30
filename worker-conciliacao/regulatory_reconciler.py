@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
