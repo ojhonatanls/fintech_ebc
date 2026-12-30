@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from __future__ import annotations
 
 from bisect import bisect_left
