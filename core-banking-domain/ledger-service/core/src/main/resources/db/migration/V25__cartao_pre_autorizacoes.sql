@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE cartao_pre_autorizacao (
     id BIGSERIAL PRIMARY KEY,
     retencao_id UUID NOT NULL UNIQUE,

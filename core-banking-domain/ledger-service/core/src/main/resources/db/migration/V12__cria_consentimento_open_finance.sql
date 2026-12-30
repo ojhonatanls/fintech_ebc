@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE consentimento_open_finance (
     id                  BIGSERIAL PRIMARY KEY,
     consentimento_id    UUID NOT NULL UNIQUE,

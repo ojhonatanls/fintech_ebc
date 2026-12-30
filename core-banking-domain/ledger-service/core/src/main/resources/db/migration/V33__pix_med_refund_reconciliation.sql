@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE pix_med_refund_reconciliation (
     reconciliation_id UUID PRIMARY KEY,
     reference_date DATE NOT NULL,

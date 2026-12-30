@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE ativo (
     id               BIGSERIAL PRIMARY KEY,
     codigo           VARCHAR(10) NOT NULL UNIQUE, -- Ex: CDB_EBC_120

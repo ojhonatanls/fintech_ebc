@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # This file is maintained automatically by "terraform init".
 # Manual edits may be lost in future updates.
 

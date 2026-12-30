@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Simulação de job Spark em Scala para conciliação bancária massiva
 object DailyReconciliationJob {
   def main(args: Array[String]): Unit = {

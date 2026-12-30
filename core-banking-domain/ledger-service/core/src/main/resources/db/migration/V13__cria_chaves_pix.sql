@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE pix_chave (
     id          BIGSERIAL PRIMARY KEY,
     chave_id    UUID NOT NULL UNIQUE,
