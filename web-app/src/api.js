@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+// SPDX-License-Identifier: AGPL-3.0-only
+
 const LEDGER_API = import.meta.env.VITE_EBC_LEDGER_API || "/api/ledger";
 const MOBILE_BFF_API = import.meta.env.VITE_EBC_BFF_API || "/api/bff";
 
