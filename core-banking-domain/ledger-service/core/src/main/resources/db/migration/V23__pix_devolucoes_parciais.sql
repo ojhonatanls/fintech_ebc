@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE pix_devolucao (
     id                       BIGSERIAL PRIMARY KEY,
     refund_id                VARCHAR(100) NOT NULL UNIQUE,
