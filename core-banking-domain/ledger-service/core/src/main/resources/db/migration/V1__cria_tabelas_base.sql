@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE cliente (
     id            BIGSERIAL PRIMARY KEY,
     nome          VARCHAR(150) NOT NULL,
