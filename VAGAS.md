@@ -517,7 +517,7 @@ Use esta tabela para saber onde cada coisa mora.
 
 **Onde atuar:** [CONCEPT.md](CONCEPT.md), e o repositório inteiro como objeto de estudo.
 
-**Como colaborar:** cite a metodologia conforme o `CITATION.cff`, mantendo a atribuição prevista na licença CC BY 4.0. Relatos de uso e resultados são muito bem-vindos em uma issue.
+**Como colaborar:** cite a metodologia conforme o `CITATION.cff`, respeitando os termos da licença **AGPL-3.0-only** do repositório. Relatos de uso e resultados são muito bem-vindos em uma issue.
 
 **Primeira contribuição sugerida:** propor um roteiro de atividade para uma disciplina (por exemplo, "encontre e corrija um bug silencioso no ledger").
 
