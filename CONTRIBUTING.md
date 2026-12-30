@@ -42,7 +42,7 @@ Esta política existe porque:
 
 * O projeto é um laboratório de engenharia de software, e o objetivo é que cada colaborador compreenda, domine e consiga defender o que submete.
 * Em um sistema financeiro, código que o autor não entende representa risco à integridade, à segurança e à rastreabilidade das operações.
-* Contribuições geradas por IA podem trazer trechos de origem e licenciamento incertos, incompatíveis com a SLEv1.
+* Contribuições geradas por IA podem trazer trechos de origem e licenciamento incertos, incompatíveis com a AGPL-3.0-only.
 
 **Consequências:**
 
@@ -466,9 +466,9 @@ São práticas esperadas:
 
 ## 12. Licença
 
-Ao contribuir com este repositório, você concorda que sua contribuição será disponibilizada sob os termos da Synthetic Legacy Engineering License (SLEv1), observadas as condições aplicáveis de laboratório, pesquisa aberta, proibição de venda/privatização e retorno de P&D em até 90 dias úteis.
+Ao contribuir com este repositório, você concorda que sua contribuição será disponibilizada sob os termos da **GNU Affero General Public License v3.0 (AGPL-3.0-only)**, incluindo as obrigações de copyleft e disponibilização de código-fonte em serviços de rede/nuvem previstas na licença.
 
-Consulte o arquivo LICENSE para obter os termos completos.
+Consulte o arquivo `LICENSE` para obter os termos completos.
 
 ---
 
