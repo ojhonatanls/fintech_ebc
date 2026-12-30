@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 ALTER TABLE pix_med_refund_reconciliation
     ADD COLUMN evidence_object_key VARCHAR(512),
     ADD COLUMN evidence_object_sha256 CHAR(64),
