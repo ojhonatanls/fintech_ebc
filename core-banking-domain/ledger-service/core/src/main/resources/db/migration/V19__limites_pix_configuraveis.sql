@@ -1,3 +1,6 @@
+-- Copyright (c) 2026 Jhonatan Lucas Santos (UTFPR)
+-- SPDX-License-Identifier: AGPL-3.0-only
+
 CREATE TABLE limite_pix_configuracao (
     conta_id BIGINT PRIMARY KEY REFERENCES conta(id),
     limite_diario NUMERIC(15, 2) NOT NULL,
