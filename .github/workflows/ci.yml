@@ -4,76 +4,59 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
-  workflow_dispatch:
-    inputs:
-      include_frozen_clients:
-        description: "Rodar jobs congelados (android, ios, web-app)"
-        type: boolean
-        default: false
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  contents: read
-
-env:
-  MAVEN_OPTS: "-Dorg.slf4j.simpleLogger.showDateTime=true"
 
 jobs:
-  changes:
+  core:
     runs-on: ubuntu-latest
-    outputs:
-      backend_java: ${{ steps.filter.outputs.backend_java }}
-      python: ${{ steps.filter.outputs.python }}
-      android: ${{ steps.filter.outputs.android }}
-      ios: ${{ steps.filter.outputs.ios }}
-      web: ${{ steps.filter.outputs.web }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
-          fetch-depth: 0
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            backend_java:
-              - 'core-banking-domain/ledger-service/core/**'
-              - 'api-gateway/**'
-              - 'bff-mobile/**'
-              - 'worker-conciliacao/**'
-              - 'worker-notificacao/**'
-              - 'pom.xml'
-            python:
-              - 'data-pipelines/conciliacao-py/**'
-            android:
-              - 'app-android/**'
-            ios:
-              - 'app-ios/**'
-            web:
-              - 'web-app/**'
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do core
+        working-directory: core-banking-domain/ledger-service/core
+        run: mvn -B verify
 
-  java-services:
-    needs: changes
-    if: ${{ needs.changes.outputs.backend_java == 'true' || github.event_name == 'workflow_dispatch' }}
+  python:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        service:
-          - name: core
-            path: core-banking-domain/ledger-service/core
-          - name: api-gateway
-            path: api-gateway
-          - name: bff-mobile
-            path: bff-mobile
-          - name: worker-conciliacao
-            path: worker-conciliacao
-          - name: worker-notificacao
-            path: worker-notificacao
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: testes conciliacao
+        working-directory: data-pipelines/conciliacao-py
+        run: |
+          pip install -r requirements.txt
+          pytest
+
+  api-gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do gateway
+        working-directory: api-gateway
+        run: mvn -B verify
+
+  bff-mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: build e testes do BFF mobile
+        working-directory: bff-mobile
+        run: mvn -B verify
+
+  worker-conciliacao:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -81,34 +64,25 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: maven
-      - name: build e testes (${{ matrix.service.name }})
-        working-directory: ${{ matrix.service.path }}
-        run: mvn -B -ntp verify
+      - name: build e testes do worker de conciliacao
+        working-directory: worker-conciliacao
+        run: mvn -B verify
 
-  python:
-    needs: changes
-    if: ${{ needs.changes.outputs.python == 'true' || github.event_name == 'workflow_dispatch' }}
+  worker-notificacao:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-java@v5
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: data-pipelines/conciliacao-py/requirements.txt
-      - name: instalar dependencias e rodar pytest
-        working-directory: data-pipelines/conciliacao-py
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pytest -q
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - name: build e testes do worker de notificacao
+        working-directory: worker-notificacao
+        run: mvn -B verify
 
   app-android:
-    needs: changes
-    if: ${{ needs.changes.outputs.android == 'true' || inputs.include_frozen_clients }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -128,32 +102,24 @@ jobs:
           set -o pipefail
           "$sdkmanager_path" "platforms;android-35" "build-tools;35.0.0"
       - name: compilar aplicativo Android
-        run: gradle -p app-android :app:assembleDebug --no-daemon
+        run: gradle -p app-android :app:assembleDebug
 
   app-ios:
-    needs: changes
-    if: ${{ needs.changes.outputs.ios == 'true' || inputs.include_frozen_clients }}
     runs-on: macos-latest
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: compilar aplicativo iOS
         run: xcodebuild -project app-ios/EvolutionBank.xcodeproj -scheme EvolutionBank -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
   web-app:
-    needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' || inputs.include_frozen_clients }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 20
-          cache: npm
-          cache-dependency-path: web-app/package-lock.json
       - name: instalar dependencias e gerar bundle
         working-directory: web-app
         run: |
-          npm ci
+          npm install --no-package-lock
           npm run build
