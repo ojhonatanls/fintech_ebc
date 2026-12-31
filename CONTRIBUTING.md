@@ -1,4 +1,4 @@
-[![DOI](https://zenodo.org/badge/github/1482594293.svg)](https://doi.org/10.5281/zenodo.24866436)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25774405.svg)](https://doi.org/10.5281/zenodo.25774405)
 
 > **Laboratório de Engenharia de Software:** Este repositório simula um ecossistema bancário desenvolvido por múltiplas equipes. Para entender a metodologia e como rodar o projeto, acesse **[CONCEPT.md](CONCEPT.md)**.
 
