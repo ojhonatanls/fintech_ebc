@@ -1,5 +1,3 @@
-[![DOI](https://zenodo.org/badge/github/1482594293.svg)](https://doi.org/10.5281/zenodo.24866436)
-
 # Sobre o Projeto: O Conceito por Trás da Evolution Bank Corp.
 
 > **Aviso rápido:** A **Evolution Bank Corp.** é uma instituição financeira fictícia. Este repositório não oferece serviços bancários reais; trata-se de um **laboratório prático de Engenharia de Software**.
